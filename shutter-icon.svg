@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+<defs>
+<linearGradient id="frame" x2="0.35" y2="1">
+ <stop stop-color="#104c65"/><stop offset="1" stop-color="#092b42"/>
+</linearGradient>
+<linearGradient id="slats" x2="0.25" y2="1">
+ <stop stop-color="#c5fff3"/><stop offset="1" stop-color="#40d5c6"/>
+</linearGradient>
+<clipPath id="window"><path d="M27 29H101V99H27Z"/></clipPath>
+</defs>
+<rect x="2" y="2" width="124" height="124" rx="28" fill="url(#frame)"/>
+<g clip-path="url(#window)">
+<circle cx="78" cy="93" r="15" fill="#ffb951"/>
+<path fill="#257893" d="M20 107V97L45 81 72 98 99 84 108 96V108Z"/>
+</g>
+<path stroke="#effcfc" stroke-width="8" d="M23 100V32H105V100M18 101H110" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect fill="#effcfc" x="16" y="21" width="96" height="14" rx="5"/>
+<path fill="url(#slats)" d="M32 40H96V49H32ZM32 53H96V62H32ZM32 66H96V71Q96 75 92 75H36Q32 75 32 71Z"/>
+</svg>
