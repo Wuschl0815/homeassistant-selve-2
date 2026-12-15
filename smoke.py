@@ -6,7 +6,7 @@ from unittest.mock import patch
 from homeassistant import bootstrap, config_entries, loader
 from homeassistant.core import HomeAssistant
 
-from custom_components.selve import SelveCoordinator, SelveHomeServer
+from custom_components.selve_home_server_2 import SelveCoordinator, SelveHomeServer
 
 
 async def run():
@@ -25,7 +25,12 @@ async def run():
             patch.object(
                 SelveHomeServer,
                 "get_server_info",
-                return_value={"mac": "test", "mhv": "X", "mfv": "1", "name": "Test"},
+                return_value={
+                    "mac": "00:00:00:00:00:01",
+                    "mhv": "X",
+                    "mfv": "1",
+                    "name": "Test",
+                },
             ),
             patch.object(
                 SelveHomeServer,
@@ -38,14 +43,19 @@ async def run():
                         "name": "Test",
                         "adr": "00",
                         "eType": "5",
-                        "state": {"position": 10, "flags": "0000", "timeout": 0},
+                        "state": {
+                            "position": 10,
+                            "flags": "0000",
+                            "timeout": 0,
+                            "run_state": 0,
+                        },
                     }
                 ],
             ),
             patch.object(SelveCoordinator, "listen"),
         ):
             form = await flow.async_init(
-                "selve",
+                "selve_home_server_2",
                 context={"source": "user"},
                 data={"host": "example.invalid", "password": "dummy"},
             )

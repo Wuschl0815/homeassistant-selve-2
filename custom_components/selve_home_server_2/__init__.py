@@ -10,7 +10,12 @@ from time import monotonic
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -23,6 +28,8 @@ from .const import (
     MULTICAST_PORT,
     PLATFORMS,
 )
+from .feedback import Feedback, is_motor
+from .identity import gateway_id, legacy_enabled
 from .server import (
     InvalidAuth,
     SelveError,
@@ -57,7 +64,7 @@ def parse_update(packet: bytes, states: SelveStates):
         for key, value in values.items():
             if key == "flags":
                 continue
-            if key == "position" and value == "-":
+            if key in ("position", "run_state", "timeout") and value == "-":
                 continue
             if type(value) is not int or (key == "position" and not 0 <= value <= 100):
                 return None
@@ -107,33 +114,74 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
         )
         self.api = api
         self.info = info
+        self.gateway = gateway_id(info)
+        self.feedback = Feedback()
         self.recent = {}
         self.listening = False
+
+    def receiver_id(self, sid: str) -> str:
+        return f"{self.gateway}_{sid}"
+
+    async def send_command(self, sid, command, *args):
+        """Refuse duplicate control if the old network integration is re-enabled."""
+        if legacy_enabled(self.hass):
+            raise HomeAssistantError(
+                "Disable the legacy SELVE network integration first"
+            )
+        if sid not in self.data or (not self.last_update_success and command != "stop"):
+            raise HomeAssistantError("Receiver unavailable")
+        try:
+            await self.hass.async_add_executor_job(
+                self.api.send_command, sid, command, *args
+            )
+        except SelveError:
+            raise HomeAssistantError("Gateway did not confirm the command") from None
 
     async def _async_update_data(self):
         try:
             states = await self.hass.async_add_executor_job(self.api.get_states)
         except InvalidAuth:
+            self._connection_lost()
             raise ConfigEntryAuthFailed("Access denied") from None
         except SelveError as err:
+            self._connection_lost()
             raise UpdateFailed(str(err)) from None
+        conflicts = set()
         now = monotonic()
         for (sid, key), (ts, value) in list(self.recent.items()):
             dev = states.get(sid)
             if now - ts > 20 or not dev or dev["type"] != "CM":
                 del self.recent[sid, key]
             else:
-                dev["state"][key] = value
+                state = dev["state"]
+                if key == "position" and state.get(key) != value:
+                    conflicts.add(sid)
+                # Never mask a timeout, missing position or moving motor.
+                if state.get(key) != "-" and value != "-":
+                    state[key] = value
+        self.feedback.poll(states, conflicts)
         return states
+
+    def _connection_lost(self):
+        self.recent.clear()
+        for sid in self.feedback.last:
+            self.feedback.lost(sid)
 
     def receive(self, packet):
         if not (update := parse_update(packet, self.data)):
             return
         sid, values = update
         if self.update_interval:
-            for key, value in values.items():
-                self.recent[sid, key] = (monotonic(), value)
-        self.data[sid]["state"].update(values)
+            if values.get("run_state") in (1, 2):
+                self.recent.pop((sid, "position"), None)
+            if "position" in values:
+                self.recent[sid, "position"] = (monotonic(), values["position"])
+        dev = self.data[sid]
+        dev["state"].update(values)
+        if is_motor(dev):
+            self.feedback.observe(
+                sid, dev["state"], fresh_position="position" in values, partial=True
+            )
         # Push traffic must not postpone scheduled polls for other devices.
         self.async_update_listeners()
 
@@ -176,10 +224,16 @@ type SelveConfigEntry = ConfigEntry[SelveCoordinator]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SelveConfigEntry) -> bool:
+    if legacy_enabled(hass):
+        raise ConfigEntryError("Disable the legacy SELVE network integration first")
     host = entry.data[CONF_HOST]
     try:
         api = SelveHomeServer(host, entry.data[CONF_PASSWORD])
         info = await hass.async_add_executor_job(api.get_server_info)
+        if entry.unique_id and gateway_id(info) != entry.unique_id:
+            raise ConfigEntryError(
+                "Gateway identity changed. Check the configured host."
+            )
     except InvalidAuth:
         raise ConfigEntryAuthFailed("Access denied") from None
     except SelveError as err:
@@ -188,7 +242,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SelveConfigEntry) -> boo
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     registry = dr.async_get(hass)
-    parent = (DOMAIN, f"server_{info['mac']}")
+    parent = (DOMAIN, coordinator.gateway)
     server = registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={parent},
@@ -207,7 +261,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SelveConfigEntry) -> boo
             )
         registry.async_get_or_create(
             config_entry_id=entry.entry_id,
-            identifiers={(DOMAIN, sid)},
+            identifiers={(DOMAIN, coordinator.receiver_id(sid))},
             manufacturer="Selve",
             name=device.get("name") or f"Device {sid}",
             model=model,

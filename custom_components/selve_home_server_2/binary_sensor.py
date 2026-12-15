@@ -73,11 +73,11 @@ class SelveFlagBinarySensor(BinarySensorEntity):
         self.api: SelveHomeServer = api
         self._sid: str = sid
         self._flag: str = flag
-        self._attr_unique_id: str | None = f"{DOMAIN}_{sid}_flag_{flag}"
+        self._attr_unique_id: str | None = f"{coordinator.receiver_id(sid)}_flag_{flag}"
         self._attr_name: str | None = f"{device_name} {flag.replace('_', ' ').title()}"
         self._attr_device_class: BinarySensorDeviceClass | None = device_class
         self._attr_device_info: DeviceInfo | None = {
-            "identifiers": {(DOMAIN, sid)},
+            "identifiers": {(DOMAIN, coordinator.receiver_id(sid))},
         }
 
     @cached_property

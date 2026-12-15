@@ -1,4 +1,4 @@
-DOMAIN = "selve"
+DOMAIN = "selve_home_server_2"
 
 CONF_HOST = "host"
 CONF_PASSWORD = "password"

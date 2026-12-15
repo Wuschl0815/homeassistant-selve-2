@@ -48,11 +48,13 @@ class SelveAutomaticModeSwitch(SwitchEntity):
         self.coordinator: DataUpdateCoordinator[SelveStates] = coordinator
         self._sid: str = dev["sid"]
         self._attr_device_class: SwitchDeviceClass | None = SwitchDeviceClass.SWITCH
-        self._attr_unique_id: str | None = f"{DOMAIN}_{self._sid}_automatic_mode"
+        self._attr_unique_id: str | None = (
+            f"{coordinator.receiver_id(self._sid)}_automatic_mode"
+        )
         device_name = dev.get("name") or f"Receiver {self._sid}"
         self._attr_name: str | None = f"{device_name} Automatic Mode"
         self._attr_device_info: DeviceInfo | None = DeviceInfo(
-            identifiers={(DOMAIN, self._sid)},
+            identifiers={(DOMAIN, coordinator.receiver_id(self._sid))},
         )
 
     @override
@@ -86,16 +88,14 @@ class SelveAutomaticModeSwitch(SwitchEntity):
 
     @override
     async def async_turn_on(self, **_kwargs: object) -> None:
-        await self.hass.async_add_executor_job(
-            self.api.send_command,
+        await self.coordinator.send_command(
             self._sid,
             "auto",
         )
 
     @override
     async def async_turn_off(self, **_kwargs: object) -> None:
-        await self.hass.async_add_executor_job(
-            self.api.send_command,
+        await self.coordinator.send_command(
             self._sid,
             "manu",
         )

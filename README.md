@@ -11,6 +11,18 @@ records the upstream contributions.
 
 [SELVE software and API documentation](https://www.selve.de/service-downloads/downloads/software/)
 
+## Development status
+
+This is a pre-release for the Home Server 2 network gateway. The
+[permission request](https://github.com/archef2000/homeassistant-selve-2/issues/1)
+is open. Distribution and Marketplace submission are pending clearance.
+See the [release checklist](docs/RELEASE.md). Occasional compatibility updates
+may be made as time permits. Ongoing support is not promised.
+
+Version 2 uses `selve_home_server_2`. This keeps it separate from the USB
+integration and scopes receiver, sensor, switch and group IDs to each gateway.
+Read the [migration and rollback guide](docs/MIGRATION.md) before upgrading.
+
 ## Available entities
 ![Entities](entities.png)
 
@@ -25,18 +37,28 @@ The attributes `member_sids`, `member_count`, `closed_count` and `unknown_count`
 summarize the receiver reports. The group is closed only when all known
 members report a fully closed position. Movement, timeout or missing feedback
 can leave the state unknown. Reload the integration after changing membership.
+A group has no position slider. Switch groups and Iveo groups are excluded.
+
+### Feedback limits
+
 In a field test, the gateway reported positions that differed from the
 observed shutter positions after a connection loss. Check the physical shutters
 before relying on the reported state or repeating a command.
 
-A group has no position slider. Switch groups and Iveo groups are excluded.
+For Commeo motors, missing feedback, timeouts, motion and conflicting reports
+can make the position unknown. Inspect the `position_issue` attribute for the
+reason. After an interruption, a change in position or a fully open reset value
+can remain unconfirmed until a fresh position event or observed motion. The
+history of previous samples is held in memory. A cold start cannot distinguish
+a plausible but stale gateway snapshot from the real position. Reload after
+changing receiver or group configuration. No motor retry is performed.
 
-## Installation
+## Installation for local testing
 
-Copy `custom_components/selve` into your Home Assistant configuration directory under
-`custom_components/`. Replace any old `selve-2` copy instead of loading both.
-The domain remains `selve`. After a planned restart, add **Selve Home Server 2**
-under Settings → Devices & services.
+With Home Assistant 2026.10.4 or newer, place the folder
+`custom_components/selve_home_server_2` under `custom_components/`. Restart
+Home Assistant, then add **SELVE Home Server 2** under Settings → Devices &
+services. Use **Reconfigure** if an existing gateway changes its address.
 
 Enter a hostname or IP address, optionally with a port. Use an explicit
 `https://` URL for a TLS endpoint with a trusted certificate. Bare hosts use HTTP.
@@ -62,3 +84,8 @@ On Python 3.14 install `requirements-test.txt` in a virtual environment and run
 For a separate smoke test, install `homeassistant==2026.12.2` and `ftfy==6.2.3`
 in another environment and run `python smoke.py` from the repository root.
 Both use simulated devices. The smoke test uses a temporary configuration directory.
+
+The validation workflow also runs a smoke test with the latest stable
+Home Assistant release on the tenth of each month and on manual dispatch.
+The job uses the version published by PyPI and fails if the CI interpreter
+must be upgraded.

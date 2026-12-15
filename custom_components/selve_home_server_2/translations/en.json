@@ -22,6 +22,14 @@
         "data": {
           "password": "Password"
         }
+      },
+      "reconfigure": {
+        "title": "Change gateway address",
+        "description": "Use a dedicated password. HTTP transmits it in clear text in the URL.",
+        "data": {
+          "host": "Host (ip or hostname)",
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -30,7 +38,10 @@
     },
     "abort": {
       "already_configured": "Server already configured",
-      "reauth_successful": "Password updated"
+      "reauth_successful": "Password updated",
+      "legacy_enabled": "Disable the old SELVE network entries before adding this integration. Leave USB integrations enabled.",
+      "wrong_gateway": "The address belongs to a different gateway.",
+      "reconfigure_successful": "Gateway updated"
     }
   },
   "options": {

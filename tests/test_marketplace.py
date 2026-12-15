@@ -1,0 +1,291 @@
+"""Simulated receivers only. No requests to network devices."""
+
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.selve_home_server_2 import SelveCoordinator
+from custom_components.selve_home_server_2.const import DOMAIN
+from custom_components.selve_home_server_2.feedback import position
+from custom_components.selve_home_server_2.identity import gateway_id
+from custom_components.selve_home_server_2.server import (
+    SelveError,
+    SelveHomeServer,
+    parseCommeoRawState,
+)
+
+MAC = "00:00:00:00:00:01"
+INFO = {"mac": MAC, "mhv": "X", "mfv": "1.0", "name": "Server"}
+GATEWAY = {"host": "test.invalid", "password": "simulation"}
+STATE = {"position": 100, "run_state": 0, "flags": "0000", "timeout": 0}
+A = {
+    "sid": "01",
+    "type": "CM",
+    "deviceType": "00",
+    "name": "A",
+    "group": "09",
+    "state": STATE,
+    "eType": "5",
+}
+B = {**A, "sid": "02", "name": "B", "state": {**STATE, "position": 0}}
+GROUP = {
+    "sid": "09",
+    "type": "SGROUP",
+    "sys": "CM",
+    "deviceType": "02",
+    "name": "VGVzdA==",
+}
+
+
+@pytest.mark.parametrize(
+    "props",
+    [
+        {"timeout": 1},
+        {"flags": "0001"},
+        {"flags": "0080"},
+        {"flags": "-"},
+        {"position": "-"},
+        {"run_state": 1},
+        {"run_state": 2},
+        {"run_state": "-"},
+    ],
+)
+def test_bad_feedback(props):
+    assert (
+        position(parseCommeoRawState({**A, "state": {**STATE, **props}})["state"])
+        is None
+    )
+
+
+def test_id():
+    assert gateway_id(INFO) == gateway_id({"mac": "00-00-00-00-00-01"})
+    for val in ("", "FF:FF:FF:FF:FF:FF", "bad", "000000000000"):
+        with pytest.raises(SelveError):
+            gateway_id({"mac": val})
+
+
+def mock_entry(hass, mac=MAC):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=GATEWAY,
+        unique_id=gateway_id({"mac": mac}),
+        version=1,
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+@pytest.fixture
+def gateway():
+    with (
+        patch.object(SelveHomeServer, "get_server_info", return_value=INFO) as info,
+        patch.object(SelveHomeServer, "request_cmd", return_value=[A, GROUP]) as poll,
+        patch.object(SelveHomeServer, "send_command") as send,
+        patch.object(SelveCoordinator, "listen", new_callable=AsyncMock),
+    ):
+        yield info, poll, send
+
+
+async def start(hass, entry):
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry.runtime_data
+
+
+async def test_two_gateways(hass, enable_custom_integrations, gateway):
+    info, _, send = gateway
+    a = mock_entry(hass)
+    await start(hass, a)
+    info.return_value = {**INFO, "mac": "00:00:00:00:00:02"}
+    b = mock_entry(hass, info.return_value["mac"])
+    await start(hass, b)
+    registry = er.async_get(hass)
+    devices = dr.async_get(hass)
+    sets = []
+    for entry in [a, b]:
+        items = er.async_entries_for_config_entry(registry, entry.entry_id)
+        assert len(items) > 3
+        assert all(x.unique_id.startswith(entry.unique_id + "_") for x in items)
+        assert len(dr.async_entries_for_config_entry(devices, entry.entry_id)) == 3
+        assert all(x.device_id for x in items)
+        sets.append({x.device_id for x in items})
+    assert sets[0].isdisjoint(sets[1])
+    assert len(hass.states.async_all("cover")) == 4
+    a.runtime_data.receive(b'STA:{"sid":"01","state":{"position":20}}')
+    assert b.runtime_data.data["01"]["state"]["position"] == 100
+    send.assert_not_called()
+    for entry in (a, b):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_repeated_discovery_and_host_change(
+    hass, enable_custom_integrations, gateway
+):
+    info, _, _ = gateway
+    entry = mock_entry(hass)
+    flow = hass.config_entries.flow
+    result = await flow.async_init(
+        DOMAIN, context={"source": "user"}, data={**GATEWAY, "host": "another.invalid"}
+    )
+    assert result["reason"] == "already_configured"
+    context = {"source": "reconfigure", "entry_id": entry.entry_id}
+    info.return_value = {**INFO, "mac": "00:00:00:00:00:02"}
+    result = await flow.async_init(
+        DOMAIN, context=context.copy(), data={**GATEWAY, "host": "other.invalid"}
+    )
+    assert result["reason"] == "wrong_gateway"
+    assert entry.data["host"] == GATEWAY["host"]
+    info.return_value = INFO
+    with patch.object(hass.config_entries, "async_reload", return_value=True):
+        result = await flow.async_init(
+            DOMAIN, context=context.copy(), data={**GATEWAY, "host": "new.invalid"}
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["host"] == "new.invalid"
+    assert entry.unique_id == gateway_id(INFO)
+
+
+async def test_guard_does_not_touch_usb(hass, enable_custom_integrations, gateway):
+    _, _, send = gateway
+    usb = MockConfigEntry(domain="selve", data={"port": "device"}, unique_id="usb")
+    usb.add_to_hass(hass)
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    legacy = MockConfigEntry(
+        domain="selve", data=GATEWAY, unique_id="server_test.invalid"
+    )
+    legacy.add_to_hass(hass)
+    with pytest.raises(HomeAssistantError):
+        await coord.send_command("09", "moveUp")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    assert result["reason"] == "legacy_enabled"
+    assert not usb.disabled_by and not legacy.disabled_by
+    send.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_status_and_membership(hass, enable_custom_integrations, gateway):
+    _, poll, send = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+
+    def states():
+        return [hass.states.get(x).state for x in ("cover.a", "cover.test")]
+
+    assert states() == ["closed", "closed"]
+    poll.return_value = [A, B, GROUP]
+    await coord.async_refresh()
+    assert states() == ["closed", "open"]
+    poll.return_value = [A, GROUP]
+    await coord.async_refresh()
+    assert states() == ["closed", "unknown"]
+    coord.receive(b'STA:{"sid":"01","state":{"timeout":1}}')
+    assert states() == ["unknown", "unknown"]
+    assert hass.states.get("cover.a").attributes.get("current_position") is None
+    send.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_stale_poll_after_outage(hass, enable_custom_integrations, gateway):
+    _, poll, send = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    poll.side_effect = SelveError("Unavailable")
+    await coord.async_refresh()
+    assert hass.states.get("cover.a").state == "unavailable"
+    poll.side_effect = None
+    poll.return_value = [
+        {**A, "state": {**STATE, "position": 0, "current": 100, "target": 100}},
+        GROUP,
+    ]
+    for _ in range(3):
+        await coord.async_refresh()
+        assert hass.states.get("cover.a").state == "unknown"
+        assert hass.states.get("cover.test").state == "unknown"
+    coord.receive(b'STA:{"sid":"01","state":{"flags":"0000"}}')
+    assert hass.states.get("cover.a").state == "unknown"
+    coord.receive(b'STA:{"sid":"01","state":{"position":0,"run_state":0}}')
+    assert hass.states.get("cover.a").state == "open"
+    assert hass.states.get("cover.test").state == "open"
+    send.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_disagreeing_reports(hass, enable_custom_integrations, gateway):
+    _, _, send = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    coord.receive(b'STA:{"sid":"01","state":{"position":40}}')
+    await coord.async_refresh()
+    assert (
+        hass.states.get("cover.a").attributes["position_issue"] == "conflicting_reports"
+    )
+    assert hass.states.get("cover.test").state == "unknown"
+    send.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("outage", [True, False])
+async def test_partial_stop_requires_new_position(
+    hass, enable_custom_integrations, gateway, outage
+):
+    _, poll, send = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    if outage:
+        poll.side_effect = SelveError("Unavailable")
+        await coord.async_refresh()
+        poll.side_effect = None
+        poll.return_value = [{**A, "state": {**STATE, "position": 0}}, GROUP]
+        await coord.async_refresh()
+    coord.receive(b'STA:{"sid":"01","state":{"run_state":1}}')
+    coord.receive(b'STA:{"sid":"01","state":{"run_state":0}}')
+    coord.receive(b'STA:{"sid":"01","state":{"flags":"0000"}}')
+    assert hass.states.get("cover.a").state == "unknown"
+    assert hass.states.get("cover.test").state == "unknown"
+    assert (
+        hass.states.get("cover.a").attributes["position_issue"]
+        == "awaiting_confirmation"
+    )
+    await coord.async_refresh()
+    assert hass.states.get("cover.test").state == ("open" if outage else "closed")
+    send.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("payload", ["null", "[]", "123", '"gggg"'])
+async def test_invalid_flags_reject_entire_patch(
+    hass, enable_custom_integrations, gateway, payload
+):
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    coord.receive(
+        ('STA:{"sid":"01","state":{"position":0,"flags":' + payload + "}}").encode()
+    )
+    assert hass.states.get("cover.a").state == "closed"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_timeout_clear_requires_position(
+    hass, enable_custom_integrations, gateway
+):
+    _, _, send = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    coord.receive(b'STA:{"sid":"01","state":{"timeout":1}}')
+    coord.receive(b'STA:{"sid":"01","state":{"timeout":0}}')
+    assert hass.states.get("cover.a").state == "unknown"
+    assert hass.states.get("cover.test").state == "unknown"
+    coord.receive(b'STA:{"sid":"01","state":{"position":100}}')
+    assert hass.states.get("cover.a").state == "closed"
+    assert hass.states.get("cover.test").state == "closed"
+    send.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)

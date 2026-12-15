@@ -22,6 +22,14 @@
         "data": {
           "password": "Passwort"
         }
+      },
+      "reconfigure": {
+        "title": "Gateway-Adresse ändern",
+        "description": "Verwende ein eigenes Passwort. HTTP überträgt es unverschlüsselt in der URL.",
+        "data": {
+          "host": "IP-Adresse oder Hostname",
+          "password": "Passwort"
+        }
       }
     },
     "error": {
@@ -30,7 +38,10 @@
     },
     "abort": {
       "already_configured": "Server bereits eingerichtet",
-      "reauth_successful": "Passwort aktualisiert"
+      "reauth_successful": "Passwort aktualisiert",
+      "legacy_enabled": "Deaktiviere vor der Einrichtung die bisherigen SELVE-Netzwerkeinträge. USB-Integrationen können aktiv bleiben.",
+      "wrong_gateway": "Diese Adresse gehört zu einem anderen Gateway.",
+      "reconfigure_successful": "Gateway aktualisiert"
     }
   },
   "options": {

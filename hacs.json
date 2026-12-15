@@ -1,4 +1,5 @@
 {
-  "name": "Selve Home Server 2",
+  "name": "SELVE Home Server 2",
+  "homeassistant": "2026.10.4",
   "render_readme": true
 }
