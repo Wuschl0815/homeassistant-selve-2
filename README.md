@@ -53,6 +53,12 @@ history of previous samples is held in memory. A cold start cannot distinguish
 a plausible but stale gateway snapshot from the real position. Reload after
 changing receiver or group configuration. No motor retry is performed.
 
+## Marketplace
+
+Home Assistant [2026.11 and later](https://www.home-assistant.io/blog/2026/11/04/release-202611)
+includes **Settings → Marketplace**. This pre-release is not listed there yet.
+The steps below are for local testing.
+
 ## Installation for local testing
 
 With Home Assistant 2026.10.4 or newer, place the folder
