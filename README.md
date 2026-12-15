@@ -47,9 +47,15 @@ before relying on the reported state or repeating a command.
 
 For Commeo motors, missing feedback, timeouts, motion and conflicting reports
 can make the position unknown. Inspect the `position_issue` attribute for the
-reason. After an interruption, a change in position or a fully open reset value
-can remain unconfirmed until a fresh position event or observed motion. The
-history of previous samples is held in memory. A cold start cannot distinguish
+reason. If a motor was already fully open and idle before a connection loss,
+two consecutive valid polls confirming that position restore the open state.
+With default polling, the second poll is normally 30 seconds after the first
+successful one. Partial updates do not count. A pending movement command,
+an interrupted movement or conflicting readings block this shortcut.
+A changed position may need a new position event or observed motion.
+With polling disabled, recovery depends on incoming events.
+
+The history of previous samples is held in memory. A cold start cannot distinguish
 a plausible but stale gateway snapshot from the real position. Reload after
 changing receiver or group configuration. No motor retry is performed.
 

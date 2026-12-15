@@ -130,6 +130,8 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
             )
         if sid not in self.data or (not self.last_update_success and command != "stop"):
             raise HomeAssistantError("Receiver unavailable")
+        if command in ("moveDown", "moveUp", "moveTo", "stop"):
+            self.feedback.command_started(self.data, sid)
         try:
             await self.hass.async_add_executor_job(
                 self.api.send_command, sid, command, *args

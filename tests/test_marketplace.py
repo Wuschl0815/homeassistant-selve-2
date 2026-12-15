@@ -289,3 +289,103 @@ async def test_timeout_clear_requires_position(
     assert hass.states.get("cover.test").state == "closed"
     send.assert_not_called()
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def interrupt_gateway(coord, poll):
+    poll.side_effect = SelveError("Unavailable")
+    await coord.async_refresh()
+    poll.side_effect = None
+
+
+async def test_open_before_outage_recovers_on_second_poll(
+    hass, enable_custom_integrations, gateway
+):
+    _, poll, send = gateway
+    poll.return_value = [A, B, GROUP]
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    item, group = "cover.b", "cover.test"
+    assert hass.states.get(item).state == "open"
+    await interrupt_gateway(coord, poll)
+    assert hass.states.get(item).state == "unavailable"
+    await coord.async_refresh()
+    assert hass.states.get(item).state == "unknown"
+    assert hass.states.get(group).attributes["unknown_count"] == 1
+    coord.receive(b'STA:{"sid":"02","state":{"flags":"0000"}}')
+    assert hass.states.get(item).state == "unknown"
+    await coord.async_refresh()
+    assert hass.states.get(item).state == "open"
+    assert hass.states.get(item).attributes["current_position"] == 100
+    assert hass.states.get(item).attributes.get("position_issue") is None
+    assert hass.states.get(group).state == "open"
+    assert hass.states.get(group).attributes["unknown_count"] == 0
+    send.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("gap", ["connection", "timeout", "missing"])
+async def test_open_recovery_requires_consecutive_polls(
+    hass, enable_custom_integrations, gateway, gap
+):
+    _, poll, send = gateway
+    opened = {**B, "state": {**B["state"], "current": 100, "target": 100}}
+    poll.return_value = [opened, GROUP]
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    await interrupt_gateway(coord, poll)
+    await coord.async_refresh()
+    if gap == "connection":
+        await interrupt_gateway(coord, poll)
+    else:
+        poll.return_value = (
+            [GROUP]
+            if gap == "missing"
+            else [{**opened, "state": {**opened["state"], "timeout": 1}}, GROUP]
+        )
+        await coord.async_refresh()
+    poll.return_value = [opened, GROUP]
+    await coord.async_refresh()
+    assert hass.states.get("cover.b").state == "unknown"
+    await coord.async_refresh()
+    assert hass.states.get("cover.b").state == "open"
+    send.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    "cause", ["individual", "group", "moving", "conflict", "target", "partial_target"]
+)
+async def test_no_open_recovery_after_interrupted_motion_or_contradiction(
+    hass, enable_custom_integrations, gateway, cause
+):
+    _, poll, send = gateway
+    poll.return_value = [B, GROUP]
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    if cause in ("individual", "group"):
+        sid = "02" if cause == "individual" else "09"
+        await coord.send_command(sid, "moveDown")
+        send.assert_called_once_with(sid, "moveDown")
+        send.reset_mock()
+        await coord.async_refresh()  # a cached open value while command is outstanding
+    if cause == "moving":
+        coord.receive(b'STA:{"sid":"02","state":{"run_state":1}}')
+    await interrupt_gateway(coord, poll)
+    if cause == "partial_target":
+        await coord.async_refresh()
+        coord.receive(b'STA:{"sid":"02","state":{"target":0}}')
+    if cause in ("conflict", "target"):
+        change = (
+            {"position": 60} if cause == "conflict" else {"target": 0, "current": 100}
+        )
+        poll.return_value = [{**B, "state": {**B["state"], **change}}, GROUP]
+        await coord.async_refresh()
+        poll.return_value = [B, GROUP]
+    for _ in range(3):
+        await coord.async_refresh()
+        assert hass.states.get("cover.b").state == "unknown"
+        assert hass.states.get("cover.test").state == "unknown"
+    coord.receive(b'STA:{"sid":"02","state":{"position":100,"run_state":0}}')
+    assert hass.states.get("cover.b").state == "closed"
+    send.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
