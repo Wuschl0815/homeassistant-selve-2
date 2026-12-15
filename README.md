@@ -1,8 +1,15 @@
 # Selve Home Server 2 Integration for Home Assistant
 
-This custom integration is for the [Home Server 2](https://www.selve.de/home/produkte/smarthome/selve-home-server-2/sw10029/) from Selve.
+**[archef2000](https://github.com/archef2000) created the original
+[Home Assistant integration for SELVE Home Server 2](https://github.com/archef2000/homeassistant-selve-2).**
+Konstantin contributed to the original documentation and supplied the entity screenshot below.
 
-Information from https://www.selve.de/service-downloads/software/
+This fork builds on their work. It adds native Commeo motor groups, improves
+gateway communication and recovery, and includes automated tests.
+The [original project's history](https://github.com/archef2000/homeassistant-selve-2/commits/main/)
+records the upstream contributions.
+
+[SELVE software and API documentation](https://www.selve.de/service-downloads/downloads/software/)
 
 ## Available entities
 ![Entities](entities.png)
@@ -18,6 +25,10 @@ The attributes `member_sids`, `member_count`, `closed_count` and `unknown_count`
 summarize the receiver reports. The group is closed only when all known
 members report a fully closed position. Movement, timeout or missing feedback
 can leave the state unknown. Reload the integration after changing membership.
+In a field test, the gateway reported positions that differed from the
+observed shutter positions after a connection loss. Check the physical shutters
+before relying on the reported state or repeating a command.
+
 A group has no position slider. Switch groups and Iveo groups are excluded.
 
 ## Installation
