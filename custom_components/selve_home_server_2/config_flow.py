@@ -14,6 +14,7 @@ from homeassistant.helpers.selector import (
 
 from .const import CONF_DISABLE_POLLING, CONF_NAME, DOMAIN
 from .identity import gateway_id, legacy_enabled
+from .recovery import LAN_MAC, normalize, recover, verify
 from .server import InvalidAuth, SelveError, SelveHomeServer
 
 PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
@@ -22,6 +23,15 @@ PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 class SelveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
     MINOR_VERSION = 2
+
+    async def async_step_dhcp(self, discovery_info):
+        mac = normalize(discovery_info.macaddress)
+        for entry in self._async_current_entries():
+            if mac and entry.data.get(LAN_MAC) == mac and not entry.disabled_by:
+                if await recover(self.hass, entry, discovery_info.ip):
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                break
+        return self.async_abort(reason="already_configured")
 
     async def async_step_user(self, user_input=None):
         if legacy_enabled(self.hass):
@@ -89,7 +99,8 @@ class SelveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             try:
                 api = SelveHomeServer(entry.data[CONF_HOST], user_input[CONF_PASSWORD])
-                info = await self.hass.async_add_executor_job(api.get_server_info)
+                api.expected_mac = entry.data.get(LAN_MAC)
+                info = await self.hass.async_add_executor_job(verify, api)
                 if entry.unique_id and gateway_id(info) != entry.unique_id:
                     return self.async_abort(reason="wrong_gateway")
             except InvalidAuth:
@@ -126,6 +137,7 @@ class SelveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     entry,
                     data_updates={
                         **user_input,
+                        LAN_MAC: None,
                         CONF_HOST: user_input[CONF_HOST].strip(),
                     },
                 )

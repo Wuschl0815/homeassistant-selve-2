@@ -70,7 +70,7 @@ The steps below are for local testing.
 With Home Assistant 2026.10.4 or newer, place the folder
 `custom_components/selve_home_server_2` under `custom_components/`. Restart
 Home Assistant, then add **SELVE Home Server 2** under Settings → Devices &
-services. Use **Reconfigure** if an existing gateway changes its address.
+services. Use **Reconfigure** for manual address changes.
 
 Enter a hostname or IP address, optionally with a port. Use an explicit
 `https://` URL for a TLS endpoint with a trusted certificate. Bare hosts use HTTP.
@@ -101,3 +101,24 @@ The validation workflow also runs a smoke test with the latest stable
 Home Assistant release on the tenth of each month and on manual dispatch.
 The job uses the version published by PyPI and fails if the CI interpreter
 must be upgraded.
+
+
+## Automatic IP address recovery
+
+When using a private IPv4 address on the same LAN, the integration remembers
+the gateway MAC after a successful connection if the Linux ARP table confirms
+it. Let the integration connect once after upgrading. A DHCP reservation is
+still recommended.
+
+Home Assistant DHCP discovery can report a new address for the registered
+gateway. On setup or polling failure, the integration also checks the local
+ARP table. Recovery requires one unambiguous candidate, a matching TCP
+peer MAC before sending credentials, matching SELVE server information
+and a successful, nonempty receiver list. It keeps the protocol and port,
+updates the existing entry and reconnects. Motor commands are never replayed.
+
+Discovery can take time until the host learns the new address. With polling
+disabled, recovery relies on DHCP notifications or a reload. Hostnames,
+routed networks, IPv6 and hosts without a readable /proc/net/arp need DNS
+or manual configuration. A MAC check helps avoid accidental address reuse.
+It does not authenticate a device against spoofing or encrypt HTTP.

@@ -30,6 +30,7 @@ from .const import (
 )
 from .feedback import Feedback, is_motor
 from .identity import gateway_id, legacy_enabled
+from .recovery import LAN_MAC, pin_if_direct, recover, verify
 from .server import (
     InvalidAuth,
     SelveError,
@@ -112,6 +113,7 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
             if entry.options.get(CONF_DISABLE_POLLING)
             else timedelta(seconds=DEFAULT_UPDATE_INTERVAL),
         )
+        self.entry = entry
         self.api = api
         self.info = info
         self.gateway = gateway_id(info)
@@ -147,6 +149,8 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
             raise ConfigEntryAuthFailed("Access denied") from None
         except SelveError as err:
             self._connection_lost()
+            if await recover(self.hass, self.entry):
+                self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
             raise UpdateFailed(str(err)) from None
         conflicts = set()
         now = monotonic()
@@ -231,7 +235,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: SelveConfigEntry) -> boo
     host = entry.data[CONF_HOST]
     try:
         api = SelveHomeServer(host, entry.data[CONF_PASSWORD])
-        info = await hass.async_add_executor_job(api.get_server_info)
+        api.expected_mac = entry.data.get(LAN_MAC)
+        try:
+            info = await hass.async_add_executor_job(verify, api)
+        except InvalidAuth:
+            raise
+        except SelveError:
+            if not await recover(hass, entry):
+                raise
+            api = SelveHomeServer(entry.data[CONF_HOST], entry.data[CONF_PASSWORD])
+            api.expected_mac = entry.data[LAN_MAC]
+            info = await hass.async_add_executor_job(verify, api)
         if entry.unique_id and gateway_id(info) != entry.unique_id:
             raise ConfigEntryError(
                 "Gateway identity changed. Check the configured host."
@@ -240,6 +254,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: SelveConfigEntry) -> boo
         raise ConfigEntryAuthFailed("Access denied") from None
     except SelveError as err:
         raise ConfigEntryNotReady(str(err)) from None
+    if not api.expected_mac and (
+        mac := await hass.async_add_executor_job(pin_if_direct, api, info)
+    ):
+        api.expected_mac = mac
+        hass.config_entries.async_update_entry(entry, data={**entry.data, LAN_MAC: mac})
     coordinator = SelveCoordinator(hass, entry, api, info)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
@@ -248,6 +267,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SelveConfigEntry) -> boo
     server = registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={parent},
+        connections={(dr.CONNECTION_NETWORK_MAC, api.expected_mac)}
+        if api.expected_mac
+        else set(),
         manufacturer="Selve",
         name=entry.data.get(CONF_NAME) or entry.title,
         model=f"Home Server 2 ({info.get('hwv') or info['mhv']})",
