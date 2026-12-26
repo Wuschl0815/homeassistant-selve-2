@@ -8,11 +8,15 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.selve_home_server_2 import SelveCoordinator
+from custom_components.selve_home_server_2 import (
+    SelveCoordinator,
+    async_remove_config_entry_device,
+)
 from custom_components.selve_home_server_2.const import DOMAIN
 from custom_components.selve_home_server_2.feedback import position
 from custom_components.selve_home_server_2.identity import gateway_id
 from custom_components.selve_home_server_2.server import (
+    InvalidAuth,
     SelveError,
     SelveHomeServer,
     parseCommeoRawState,
@@ -427,4 +431,78 @@ async def test_command_after_outage_recovers_without_push(
     assert hass.states.get("cover.b").state == "unknown"
     await coord.async_refresh()
     assert hass.states.get("cover.b").state == "closed"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_single_failed_poll_is_retried(hass, enable_custom_integrations, gateway):
+    _, poll, _ = gateway
+    poll.return_value = [A, B, GROUP]
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    poll.side_effect = [SelveError("Unavailable"), [A, B, GROUP]]
+    await coord.async_refresh()
+    assert hass.states.get("cover.a").state == "closed"
+    assert hass.states.get("cover.b").state == "open"
+    # A closed shutter that turns into zero after a failure stays doubtful.
+    zero = {**A, "state": {**STATE, "position": 0}}
+    poll.side_effect = [SelveError("Unavailable"), [zero, B, GROUP]]
+    await coord.async_refresh()
+    assert hass.states.get("cover.a").state == "unknown"
+    assert hass.states.get("cover.b").state == "open"
+    poll.side_effect = None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("run_state,expected", [(1, "opening"), (2, "closing")])
+async def test_direction(
+    hass, enable_custom_integrations, gateway, run_state, expected
+):
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    coord.receive(b'STA:{"sid":"01","state":{"run_state":%d}}' % run_state)
+    assert hass.states.get("cover.a").state == expected
+    assert hass.states.get("cover.test").state == expected
+    coord.receive(b'STA:{"sid":"01","state":{"timeout":1}}')
+    assert hass.states.get("cover.a").state == "unknown"
+    coord.receive(b'STA:{"sid":"01","state":{"timeout":0,"run_state":0,"position":0}}')
+    assert hass.states.get("cover.a").state == "open"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_only_stale_devices_can_be_removed(
+    hass, enable_custom_integrations, gateway
+):
+    _, poll, _ = gateway
+    poll.return_value = [A, B, GROUP]
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    poll.return_value = [A, GROUP]
+    await coord.async_refresh()
+    registry = dr.async_get(hass)
+
+    async def removable(identifier):
+        device = next(
+            d
+            for d in dr.async_entries_for_config_entry(registry, entry.entry_id)
+            if (DOMAIN, identifier) in d.identifiers
+        )
+        return await async_remove_config_entry_device(hass, entry, device)
+
+    assert not await removable(coord.gateway)
+    assert not await removable(coord.receiver_id("01"))
+    assert await removable(coord.receiver_id("02"))
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_rejected_command_starts_reauth(
+    hass, enable_custom_integrations, gateway
+):
+    _, _, send = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    send.side_effect = InvalidAuth("Access denied")
+    with pytest.raises(HomeAssistantError):
+        await coord.send_command("01", "moveUp")
+    await hass.async_block_till_done()
+    assert [f["context"]["source"] for f in hass.config_entries.flow.async_progress()]
     assert await hass.config_entries.async_unload(entry.entry_id)

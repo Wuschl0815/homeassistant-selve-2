@@ -299,3 +299,41 @@ async def test_native_groups(hass, enable_custom_integrations):
         coord.async_update_listeners()
         assert state().state == "unavailable"
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_udp_follows_changed_host_name():
+    import asyncio
+    from unittest.mock import Mock
+
+    coordinator = Mock(api=SelveHomeServer(**DATA))
+    loop = asyncio.get_running_loop()
+    packet = b'STA:{"sid":"01"}'
+    with (
+        patch.object(
+            loop,
+            "getaddrinfo",
+            side_effect=[
+                [(0, 0, 0, 0, ("192.0.2.1", 0))],
+                [(0, 0, 0, 0, ("192.0.2.2", 0))],
+            ],
+        ) as lookup,
+        patch.object(
+            loop,
+            "sock_recvfrom",
+            side_effect=[
+                (packet, ("192.0.2.2", 1)),
+                (packet, ("192.0.2.2", 1)),
+                (packet, ("192.0.2.3", 1)),
+                asyncio.CancelledError(),
+            ],
+        ),
+        patch("custom_components.selve_home_server_2.socket.socket"),
+        patch(
+            "custom_components.selve_home_server_2.monotonic",
+            side_effect=[0, 10, 61, 61, 70],
+        ),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await SelveCoordinator.listen(coordinator)
+    assert lookup.call_count == 2
+    coordinator.receive.assert_called_once_with(packet)

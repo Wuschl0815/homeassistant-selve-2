@@ -5,6 +5,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -30,6 +31,9 @@ FLAG_TO_DEVICE_CLASS: dict[str, BinarySensorDeviceClass | None] = {
     "rain_alarm": BinarySensorDeviceClass.SAFETY,
     "frost_alarm": BinarySensorDeviceClass.COLD,
 }
+
+# Alarms stay prominent, everything else describes the radio link or motor.
+ALARMS = {"emergency_alarm", "wind_alarm", "rain_alarm", "frost_alarm"}
 
 
 async def async_setup_entry(
@@ -76,6 +80,8 @@ class SelveFlagBinarySensor(BinarySensorEntity):
         self._attr_unique_id: str | None = f"{coordinator.receiver_id(sid)}_flag_{flag}"
         self._attr_name: str | None = f"{device_name} {flag.replace('_', ' ').title()}"
         self._attr_device_class: BinarySensorDeviceClass | None = device_class
+        if flag not in ALARMS:
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
         self._attr_device_info: DeviceInfo | None = {
             "identifiers": {(DOMAIN, coordinator.receiver_id(sid))},
         }

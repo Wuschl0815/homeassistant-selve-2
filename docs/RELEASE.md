@@ -1,10 +1,9 @@
-# Pre-publication checklist
+# Release checklist
 
 - [x] Upstream license: the original project was published under the MIT license on 15 December 2026. Keep the license text and upstream authorship visible.
-- [ ] Confirm the GitHub project description, repository topics, working issue tracker and project owner. Recheck `selve_home_server_2` against the catalog and Core before release.
-- [ ] Exercise the documented migration and rollback on a non-production HA copy with representative device IDs. Inspect entity and device targets before re-enabling automations.
-- [ ] Test real feedback with permission and supervision. Capture event ordering, motion flags and position before and after a loss of connectivity. Compare against visible end positions. Do not record credentials, complete URLs, network IDs or home details. Confirm that conflicting reports remain unknown and that no motion is retried.
-- [ ] Run the Marketplace validation workflow on GitHub, including the catalog validator (`hacs/action`, no ignored checks) and `hassfest`. A local test result does not replace those runs. Publish a full GitHub release after review, matching the manifest version.
-- [ ] Follow the [catalog guide](https://contributors.home-assistant.io/marketplace/guides/catalog/) to submit to the Marketplace catalog (`hacs/default`). Include links to the release and both successful validation runs.
-
-The fork is maintained on a best-effort basis. Occasional compatibility fixes are possible. There is no commitment to ongoing support.
+- [x] Project description, topics, issue tracker and owner. `selve_home_server_2` does not collide with Core or the catalog. `selve` is used by the USB integration.
+- [x] Set up version 2 against a real gateway in an isolated Home Assistant, reading only, and compare all receivers and groups with the running installation.
+- [ ] Replay recorded messages of normal daily use (movement, end positions, connection loss) through version 2 and compare the result with the reported end positions. Never publish recordings, credentials, network addresses or home details.
+- [ ] Merge to `main`, set the manifest version, and run the validation workflow there (`hacs/action` without ignored checks, and `hassfest`).
+- [ ] Publish a full GitHub release matching the manifest version.
+- [ ] Follow the [catalog guide](https://contributors.home-assistant.io/marketplace/guides/catalog/) to submit to `hacs/default`. Include links to the release and both successful validation runs.

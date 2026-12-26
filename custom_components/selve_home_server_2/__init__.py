@@ -27,6 +27,7 @@ from .const import (
     MULTICAST_GROUP,
     MULTICAST_PORT,
     PLATFORMS,
+    RETRY_DELAY,
 )
 from .feedback import Feedback, is_motor
 from .identity import gateway_id, legacy_enabled
@@ -102,6 +103,14 @@ def parse_update(packet: bytes, states: SelveStates):
         return None
 
 
+async def resolve(hostname: str) -> set[str]:
+    """Return the IPv4 addresses push messages may come from."""
+    addresses = await asyncio.get_running_loop().getaddrinfo(
+        hostname, None, family=socket.AF_INET, type=socket.SOCK_DGRAM
+    )
+    return {addr[4][0] for addr in addresses}
+
+
 class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
     def __init__(self, hass, entry, api: SelveHomeServer, info: ServerInfo):
         super().__init__(
@@ -138,12 +147,27 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
             await self.hass.async_add_executor_job(
                 self.api.send_command, sid, command, *args
             )
+        except InvalidAuth:
+            self.entry.async_start_reauth(self.hass)
+            raise HomeAssistantError("Access denied") from None
         except SelveError:
             raise HomeAssistantError("Gateway did not confirm the command") from None
 
+    async def _poll(self):
+        """Read all states. The gateway occasionally drops a single request."""
+        try:
+            return await self.hass.async_add_executor_job(self.api.get_states)
+        except InvalidAuth:
+            raise
+        except SelveError:
+            await asyncio.sleep(RETRY_DELAY)
+        states = await self.hass.async_add_executor_job(self.api.get_states)
+        self.feedback.retried(states)
+        return states
+
     async def _async_update_data(self):
         try:
-            states = await self.hass.async_add_executor_job(self.api.get_states)
+            states = await self._poll()
         except InvalidAuth:
             self._connection_lost()
             raise ConfigEntryAuthFailed("Access denied") from None
@@ -196,13 +220,8 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
         delay = 1
         while True:
             try:
-                addresses = await loop.getaddrinfo(
-                    self.api.hostname,
-                    None,
-                    family=socket.AF_INET,
-                    type=socket.SOCK_DGRAM,
-                )
-                sources = {addr[4][0] for addr in addresses}
+                sources = await resolve(self.api.hostname)
+                resolved = monotonic()
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     sock.bind(("", MULTICAST_PORT))
@@ -215,6 +234,14 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
                     self.listening = True
                     while True:
                         packet, addr = await loop.sock_recvfrom(sock, 65535)
+                        # A host name may point to a new address by now.
+                        if (
+                            addr[0] not in sources
+                            and packet.startswith((b"STA:", b"EVT:"))
+                            and monotonic() - resolved > 60
+                        ):
+                            resolved = monotonic()
+                            sources = await resolve(self.api.hostname)
                         if addr[0] in sources:
                             delay = 1
                             self.receive(packet)
@@ -294,6 +321,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: SelveConfigEntry) -> boo
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_create_background_task(hass, coordinator.listen(), "Selve UDP")
     return True
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: SelveConfigEntry, device: dr.DeviceEntry
+) -> bool:
+    """Allow removing receivers that the gateway no longer reports."""
+    coordinator = entry.runtime_data
+    known = {coordinator.gateway, *map(coordinator.receiver_id, coordinator.data)}
+    return not any((DOMAIN, item) in device.identifiers for item in known)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SelveConfigEntry) -> bool:

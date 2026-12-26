@@ -48,6 +48,13 @@ def position_issue(state: dict[str, Any]) -> str | None:
     return state.get("uncertain")
 
 
+def direction(state) -> str | None:
+    """Return the reported movement. SELVE uses 1 for up and 2 for down."""
+    if position_issue(state) != "moving":
+        return None
+    return "opening" if state["run_state"] == 1 else "closing"
+
+
 def position(state):
     return None if position_issue(state) else 100 - state["position"]
 
@@ -93,6 +100,16 @@ class Feedback:
         self.settled.pop(sid, None)
         self.uncertain.add(sid)
         self.moving.discard(sid)
+
+    def retried(self, states: SelveStates):
+        """Distrust a new zero if the previous request had failed."""
+        for sid, device in states.items():
+            if (
+                is_motor(device)
+                and device["state"].get("position") == 0
+                and self.last.get(sid, 0) != 0
+            ):
+                self.lost(sid)
 
     def poll(self, states: SelveStates, conflicts: set[str]):
         for sid in self.last.keys() - states.keys():

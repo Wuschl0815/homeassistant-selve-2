@@ -11,13 +11,22 @@ records the upstream contributions.
 
 [SELVE software and API documentation](https://www.selve.de/service-downloads/downloads/software/)
 
-## Development status
+## No warranty, no support
 
-This is a pre-release for the Home Server 2 network gateway. The original
-project and this fork are available under the [MIT license](LICENSE).
-Version 2 has only been tested with simulated devices so far.
-See the [release checklist](docs/RELEASE.md). Occasional compatibility updates
-may be made as time permits. Ongoing support is not promised.
+This is a private hobby project, shared free of charge in case it is useful to
+someone. It is not affiliated with or endorsed by SELVE. SELVE and Commeo are
+names of their respective owner.
+
+- The software is provided **as is, without warranty of any kind**, as set out
+  in the [MIT license](LICENSE). You use it at your own risk. The authors
+  accept no liability for damage, malfunction or loss resulting from its use.
+- It moves motors. Do not rely on it for safety, burglary protection, or wind,
+  frost and storm protection. Watch the shutters when you first try a command
+  or an automation, and keep the local controls available.
+- There is **no support and no promise of updates or fixes**. Issues and pull
+  requests are welcome but may remain unanswered.
+
+## Version 2
 
 Version 2 uses `selve_home_server_2`. This keeps it separate from the USB
 integration and scopes receiver, sensor, switch and group IDs to each gateway.
@@ -35,7 +44,8 @@ Avoid targeting both a group and its members in the same automation.
 
 The attributes `member_sids`, `member_count`, `closed_count` and `unknown_count`
 summarize the receiver reports. The group is closed only when all known
-members report a fully closed position. Movement, timeout or missing feedback
+members report a fully closed position. While all moving members travel in the same
+direction, the group shows opening or closing. A timeout or missing feedback
 can leave the state unknown. Reload the integration after changing membership.
 A group has no position slider. Switch groups and Iveo groups are excluded.
 
@@ -45,8 +55,8 @@ In a field test, the gateway reported positions that differed from the
 observed shutter positions after a connection loss. Check the physical shutters
 before relying on the reported state or repeating a command.
 
-For Commeo motors, missing feedback, timeouts, motion and conflicting reports
-can make the position unknown. Inspect the `position_issue` attribute for the
+A moving Commeo motor shows opening or closing without a position. Missing
+feedback, timeouts and conflicting reports can make the position unknown. Inspect the `position_issue` attribute for the
 reason. If a motor was already fully open and idle before a connection loss,
 two consecutive valid polls confirming that position restore the open state.
 With default polling, the second poll is normally 30 seconds after the first
@@ -59,20 +69,28 @@ With polling disabled, recovery depends on incoming events.
 
 The history of previous samples is held in memory. A cold start cannot distinguish
 a plausible but stale gateway snapshot from the real position. Reload after
-changing receiver or group configuration. No motor retry is performed.
+changing receiver or group configuration. No motor command is ever repeated.
+A failed status request is repeated once after three seconds before the
+entities become unavailable.
 
-## Marketplace
+## Installation
 
-Home Assistant [2026.11 and later](https://www.home-assistant.io/blog/2026/11/04/release-202611)
-includes **Settings → Marketplace**. This pre-release is not listed there yet.
-The steps below are for local testing.
+Home Assistant 2026.10.4 or newer is required.
 
-## Installation for local testing
+With Home Assistant 2026.11 or newer, add this repository to the Marketplace.
+It is not part of the default catalog, so the Marketplace needs a connected
+GitHub account:
 
-With Home Assistant 2026.10.4 or newer, place the folder
-`custom_components/selve_home_server_2` under `custom_components/`. Restart
-Home Assistant, then add **SELVE Home Server 2** under Settings → Devices &
-services. Use **Reconfigure** for manual address changes.
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Wuschl0815&repository=homeassistant-selve-2&category=integration)
+
+Alternatively, copy the folder `custom_components/selve_home_server_2` from the
+[latest release](https://github.com/Wuschl0815/homeassistant-selve-2/releases)
+to `custom_components/` in your configuration directory.
+
+Restart Home Assistant, then add **SELVE Home Server 2** under Settings →
+Devices & services. Use **Reconfigure** for manual address changes.
+Receivers that no longer exist on the gateway can be deleted on their device
+page after a reload.
 
 Enter a hostname or IP address, optionally with a port. Use an explicit
 `https://` URL for a TLS endpoint with a trusted certificate. Bare hosts use HTTP.

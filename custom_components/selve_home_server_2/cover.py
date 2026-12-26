@@ -15,7 +15,13 @@ from homeassistant.helpers.update_coordinator import (
 
 from . import SelveConfigEntry, SelveCoordinator
 from .const import DOMAIN
-from .feedback import MOTOR_ETYPES, members_of, position, position_issue
+from .feedback import (
+    MOTOR_ETYPES,
+    direction,
+    members_of,
+    position,
+    position_issue,
+)
 from .server import (
     SelveCommeoState,
     SelveIveoState,
@@ -92,6 +98,18 @@ class SelveCover(CoverEntity):
         # Assume 0 = fully closed
         return pos == 0
 
+    @property
+    def _direction(self) -> str | None:
+        return direction(self._dev["state"]) if self._dev["type"] == "CM" else None
+
+    @cached_property
+    def is_opening(self) -> bool:
+        return self._direction == "opening"
+
+    @cached_property
+    def is_closing(self) -> bool:
+        return self._direction == "closing"
+
     @override
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(
@@ -110,6 +128,8 @@ class SelveCover(CoverEntity):
             self._dev = cast(SelveCommeoState | SelveIveoState, updated)
         self.__dict__.pop("current_cover_position", None)
         self.__dict__.pop("is_closed", None)
+        self.__dict__.pop("is_opening", None)
+        self.__dict__.pop("is_closing", None)
         self.__dict__.pop("extra_state_attributes", None)
         self.async_write_ha_state()
 
@@ -204,6 +224,19 @@ class SelveGroupCover(CoordinatorEntity, CoverEntity):
         if not a["member_count"] or a["unknown_count"]:
             return None
         return True
+
+    @property
+    def _directions(self):
+        members = members_of(self.coordinator.data, self._sid)
+        return {direction(d["state"]) for d in members} - {None}
+
+    @property
+    def is_opening(self):
+        return self._directions == {"opening"}
+
+    @property
+    def is_closing(self):
+        return self._directions == {"closing"}
 
     async def _send(self, command):
         await self.coordinator.send_command(self._sid, command)
