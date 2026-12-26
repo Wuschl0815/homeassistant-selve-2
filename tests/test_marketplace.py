@@ -389,3 +389,42 @@ async def test_no_open_recovery_after_interrupted_motion_or_contradiction(
     assert hass.states.get("cover.b").state == "closed"
     send.assert_not_called()
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("position", [100, 40])
+async def test_changed_position_recovers_after_two_equal_polls(
+    hass, enable_custom_integrations, gateway, position
+):
+    _, poll, send = gateway
+    poll.return_value = [B, GROUP]
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    await interrupt_gateway(coord, poll)
+    for value in (70, position):
+        poll.return_value = [{**B, "state": {**B["state"], "position": value}}, GROUP]
+        await coord.async_refresh()
+        assert hass.states.get("cover.b").state == "unknown"
+    await coord.async_refresh()
+    state = hass.states.get("cover.b")
+    assert state.attributes["current_position"] == 100 - position
+    assert state.state == ("closed" if position == 100 else "open")
+    send.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_command_after_outage_recovers_without_push(
+    hass, enable_custom_integrations, gateway
+):
+    _, poll, _ = gateway
+    poll.return_value = [B, GROUP]
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    await interrupt_gateway(coord, poll)
+    await coord.async_refresh()
+    await coord.send_command("02", "moveDown")
+    poll.return_value = [{**B, "state": {**B["state"], "position": 100}}, GROUP]
+    await coord.async_refresh()
+    assert hass.states.get("cover.b").state == "unknown"
+    await coord.async_refresh()
+    assert hass.states.get("cover.b").state == "closed"
+    assert await hass.config_entries.async_unload(entry.entry_id)

@@ -1,6 +1,6 @@
 # Pre-publication checklist
 
-- [ ] Obtain explicit permission or an appropriate upstream license covering redistribution of the code, documentation and screenshots. Track the [open request](https://github.com/archef2000/homeassistant-selve-2/issues/1). Keep upstream authorship visible. No release while rights remain unclear.
+- [x] Upstream license: the original project was published under the MIT license on 15 December 2026. Keep the license text and upstream authorship visible.
 - [ ] Confirm the GitHub project description, repository topics, working issue tracker and project owner. Recheck `selve_home_server_2` against the catalog and Core before release.
 - [ ] Exercise the documented migration and rollback on a non-production HA copy with representative device IDs. Inspect entity and device targets before re-enabling automations.
 - [ ] Test real feedback with permission and supervision. Capture event ordering, motion flags and position before and after a loss of connectivity. Compare against visible end positions. Do not record credentials, complete URLs, network IDs or home details. Confirm that conflicting reports remain unknown and that no motion is retried.

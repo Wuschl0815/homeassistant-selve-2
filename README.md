@@ -13,9 +13,9 @@ records the upstream contributions.
 
 ## Development status
 
-This is a pre-release for the Home Server 2 network gateway. The
-[permission request](https://github.com/archef2000/homeassistant-selve-2/issues/1)
-is open. Distribution and Marketplace submission are pending clearance.
+This is a pre-release for the Home Server 2 network gateway. The original
+project and this fork are available under the [MIT license](LICENSE).
+Version 2 has only been tested with simulated devices so far.
 See the [release checklist](docs/RELEASE.md). Occasional compatibility updates
 may be made as time permits. Ongoing support is not promised.
 
@@ -52,7 +52,9 @@ two consecutive valid polls confirming that position restore the open state.
 With default polling, the second poll is normally 30 seconds after the first
 successful one. Partial updates do not count. A pending movement command,
 an interrupted movement or conflicting readings block this shortcut.
-A changed position may need a new position event or observed motion.
+Any position other than fully open is accepted after two consecutive polls
+report the same value. A shutter that was not open before the connection loss
+and is reported as fully open needs a new position event or observed motion.
 With polling disabled, recovery depends on incoming events.
 
 The history of previous samples is held in memory. A cold start cannot distinguish

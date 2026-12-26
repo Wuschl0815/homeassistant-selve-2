@@ -61,6 +61,7 @@ class Feedback:
         self.moving: set[str] = set()
         self.pending: set[str] = set()
         self.open_samples: dict[str, int] = {}
+        self.settled: dict[str, int] = {}
 
     def command_started(self, states: SelveStates, sid: str):
         """A command may reach the motor even if the gateway never replies."""
@@ -75,6 +76,7 @@ class Feedback:
             receiver = motor["sid"]
             self.pending.add(receiver)
             self.open_samples.pop(receiver, None)
+            self.settled.pop(receiver, None)
 
     def lost(self, sid: str):
         # Only an idle, previously confirmed open receiver can recover
@@ -88,6 +90,7 @@ class Feedback:
             self.open_samples[sid] = 0
         else:
             self.open_samples.pop(sid, None)
+        self.settled.pop(sid, None)
         self.uncertain.add(sid)
         self.moving.discard(sid)
 
@@ -105,6 +108,7 @@ class Feedback:
         issue = position_issue(state)
         if issue == "moving":
             self.open_samples.pop(sid, None)
+            self.settled.pop(sid, None)
             self.moving.add(sid)
             return
         if issue:
@@ -137,18 +141,25 @@ class Feedback:
             and sid not in self.moving
             and (value != self.last.get(sid) or value == 0)
         ):
-            # Only two consecutive full polls may restore an unchanged
-            # open baseline. A changed position needs independent evidence.
+            # Zero is ambiguous after an outage. Two consecutive full polls
+            # may only restore an unchanged open baseline. Any other value
+            # is accepted once two consecutive polls agree on it.
             if value != 0:
                 self.open_samples.pop(sid, None)
-            if sid in self.open_samples:
-                self.open_samples[sid] += 1
-            if self.open_samples.get(sid, 0) < 2:
+                confirmed = self.settled.get(sid) == value
+                self.settled[sid] = value
+            else:
+                self.settled.pop(sid, None)
+                if sid in self.open_samples:
+                    self.open_samples[sid] += 1
+                confirmed = self.open_samples.get(sid, 0) >= 2
+            if not confirmed:
                 state["uncertain"] = "awaiting_confirmation"
                 return
         if fresh_position or sid in self.moving or value != self.last.get(sid):
             self.pending.discard(sid)
         self.open_samples.pop(sid, None)
+        self.settled.pop(sid, None)
         self.last[sid] = value
         self.uncertain.discard(sid)
         self.moving.discard(sid)

@@ -1,6 +1,9 @@
 {
   "domain": "selve_home_server_2",
   "name": "SELVE Home Server 2",
+  "categories": [
+    "blinds_curtains"
+  ],
   "codeowners": [
     "@Wuschl0815"
   ],
