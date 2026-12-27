@@ -373,7 +373,7 @@ async def test_no_open_recovery_after_interrupted_motion_or_contradiction(
         send.reset_mock()
         await coord.async_refresh()  # a cached open value while command is outstanding
     if cause == "moving":
-        coord.receive(b'STA:{"sid":"02","state":{"run_state":1}}')
+        coord.receive(b'STA:{"sid":"02","state":{"run_state":2}}')
     await interrupt_gateway(coord, poll)
     if cause == "partial_target":
         await coord.async_refresh()
@@ -542,6 +542,99 @@ async def test_new_zero_is_doubtful_after_bridged_failure(
     assert hass.states.get("cover.a").state == "closed"
     poll.side_effect = None
     poll.return_value = [{**A, "state": {**STATE, "position": 0}}, GROUP]
+    await coord.async_refresh()
+    assert hass.states.get("cover.a").state == "unknown"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+ALL_FIELDS = (
+    '["overload","obstacle","alarm","position","current","target","running_state"]'
+)
+
+
+def push(sid, position, run_state=0, changed='["position"]'):
+    return (
+        f'STA:{{"sid":"{sid}","state":{{"position":{position},"run_state":{run_state},'
+        f'"current":{100 - position},"target":{100 - position},"flags":"0000",'
+        f'"timeout":0}},"changed":{changed}}}'
+    ).encode()
+
+
+BLANK = {"position": "-", "run_state": "-", "flags": "-", "timeout": 0}
+ZERO = {**STATE, "position": 0, "current": 100, "target": 100}
+
+
+async def test_gateway_restart_while_closing_is_not_shown_as_open(
+    hass, enable_custom_integrations, gateway
+):
+    """Recorded on a real gateway: its default zero never gets corrected."""
+    _, poll, _ = gateway
+    poll.return_value = [B, GROUP]
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    coord.receive(push("02", 40, 2))
+    poll.return_value = [{**B, "state": BLANK}, GROUP]
+    await coord.async_refresh()
+    coord.receive(push("02", 0, changed=ALL_FIELDS))
+    coord.receive(push("02", 0, changed="[]"))
+    poll.return_value = [{**B, "state": ZERO}, GROUP]
+    for _ in range(3):
+        await coord.async_refresh()
+        assert hass.states.get("cover.b").state == "unknown"
+    coord.receive(push("02", 100))
+    assert hass.states.get("cover.b").state == "closed"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_gateway_restart_while_opening_ends_open(
+    hass, enable_custom_integrations, gateway
+):
+    _, poll, _ = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    coord.receive(push("01", 60, 1))
+    poll.return_value = [{**A, "state": BLANK}, GROUP]
+    await coord.async_refresh()
+    coord.receive(push("01", 0, changed=ALL_FIELDS))
+    assert hass.states.get("cover.a").state == "unknown"
+    coord.receive(push("01", 0, changed="[]"))
+    assert hass.states.get("cover.a").state == "open"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("blank_poll", [True, False])
+async def test_idle_closed_shutter_survives_gateway_restart(
+    hass, enable_custom_integrations, gateway, blank_poll
+):
+    _, poll, _ = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    if blank_poll:
+        poll.return_value = [{**A, "state": BLANK}, GROUP]
+        await coord.async_refresh()
+        assert hass.states.get("cover.a").state == "unknown"
+    coord.receive(push("01", 0, changed=ALL_FIELDS))
+    poll.side_effect = lambda *_: [{**A, "state": dict(ZERO)}, GROUP]
+    for _ in range(3):
+        await coord.async_refresh()
+    assert hass.states.get("cover.a").state == "closed"
+    # A new movement ends the assumption.
+    coord.receive(push("01", 80, 1))
+    assert hass.states.get("cover.a").state == "opening"
+    coord.receive(push("01", 0))
+    assert hass.states.get("cover.a").state == "open"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_command_ends_held_position(hass, enable_custom_integrations, gateway):
+    _, poll, _ = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    coord.receive(push("01", 0, changed=ALL_FIELDS))
+    poll.side_effect = lambda *_: [{**A, "state": dict(ZERO)}, GROUP]
+    await coord.async_refresh()
+    assert hass.states.get("cover.a").state == "closed"
+    await coord.send_command("01", "moveUp")
     await coord.async_refresh()
     assert hass.states.get("cover.a").state == "unknown"
     assert await hass.config_entries.async_unload(entry.entry_id)

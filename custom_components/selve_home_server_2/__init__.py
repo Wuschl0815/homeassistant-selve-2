@@ -45,6 +45,37 @@ from .server import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# After a restart the gateway reports this for every receiver.
+ALL_FIELDS = {
+    "overload",
+    "obstacle",
+    "alarm",
+    "position",
+    "current",
+    "target",
+    "running_state",
+}
+DEFAULT_STATE = {
+    "run_state": 0,
+    "position": 0,
+    "current": 100,
+    "target": 100,
+    "timeout": 0,
+}
+
+
+def evidence(changed, values) -> str | None:
+    """Tell a measured position from the gateway's default or cached value."""
+    if "position" not in values:
+        return None
+    if not isinstance(changed, list):
+        return "fresh"
+    if set(changed) == ALL_FIELDS and all(
+        values.get(k) == v for k, v in DEFAULT_STATE.items()
+    ):
+        return "reset"
+    return "fresh" if "position" in changed else "cached"
+
 
 def parse_update(packet: bytes, states: SelveStates):
     """Validate a partial receiver update before changing any state."""
@@ -73,35 +104,9 @@ def parse_update(packet: bytes, states: SelveStates):
                 continue
             if type(value) is not int or (key == "position" and not 0 <= value <= 100):
                 return None
-        # Some gateways send a spurious all-fields reset while idle.
-        if (
-            dev["state"].get("run_state") == 0
-            and isinstance(msg.get("changed"), list)
-            and set(msg["changed"])
-            == {
-                "overload",
-                "obstacle",
-                "alarm",
-                "position",
-                "current",
-                "target",
-                "running_state",
-            }
-            and all(
-                values.get(k) == v
-                for k, v in {
-                    "run_state": 0,
-                    "position": 0,
-                    "current": 100,
-                    "target": 100,
-                    "timeout": 0,
-                }.items()
-            )
-        ):
-            return None
         if "flags" in values:
             values["parsed_flags"] = parseCommeoRawFlags(values)
-        return sid, values
+        return sid, values, evidence(msg.get("changed"), values)
     except (ValueError, TypeError, KeyError, RecursionError):
         return None
 
@@ -217,17 +222,28 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
             self.last_push = monotonic()
         if not (update := parse_update(packet, self.data)):
             return
-        sid, values = update
+        sid, values, kind = update
+        dev = self.data[sid]
+        if kind == "reset" and is_motor(dev):
+            self.feedback.reset(sid)
+            self.recent.pop((sid, "position"), None)
+            if dev["state"].get("run_state") == 0 and sid not in (
+                self.feedback.uncertain
+            ):
+                return
         if self.update_interval:
             if values.get("run_state") in (1, 2):
                 self.recent.pop((sid, "position"), None)
-            if "position" in values:
+            if kind == "fresh":
                 self.recent[sid, "position"] = (monotonic(), values["position"])
-        dev = self.data[sid]
         dev["state"].update(values)
         if is_motor(dev):
             self.feedback.observe(
-                sid, dev["state"], fresh_position="position" in values, partial=True
+                sid,
+                dev["state"],
+                fresh=kind == "fresh",
+                partial=True,
+                reported=kind is not None,
             )
         # Push traffic must not postpone scheduled polls for other devices.
         self.async_update_listeners()

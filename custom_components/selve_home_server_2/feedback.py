@@ -60,14 +60,27 @@ def position(state):
 
 
 class Feedback:
-    """Per-gateway evidence. Never turn a requested position into feedback."""
+    """Per-gateway evidence. Never turn a requested position into feedback.
+
+    After a restart the gateway reports every receiver as fully open (zero)
+    until it hears from the motor again, and may keep that value for good.
+    A zero is therefore checked against what was known before.
+    """
 
     def __init__(self):
         self.last: dict[str, int] = {}
         self.uncertain: set[str] = set()
         self.moving: set[str] = set()
         self.pending: set[str] = set()
-        self.open_samples: dict[str, int] = {}
+        # Receivers the gateway has reset to its default since the last evidence.
+        self.resets: set[str] = set()
+        # Receivers keeping their confirmed position despite a default zero.
+        self.held: set[str] = set()
+        # Last observed movement, 1 for up and 2 for down.
+        self.heading: dict[str, int] = {}
+        # Expected position after a loss and the reports that fit so far.
+        self.baseline: dict[str, tuple[int, int]] = {}
+        # Last nonzero position reported while uncertain.
         self.settled: dict[str, int] = {}
 
     def command_started(self, states: SelveStates, sid: str):
@@ -82,24 +95,34 @@ class Feedback:
         for motor in motors:
             receiver = motor["sid"]
             self.pending.add(receiver)
-            self.open_samples.pop(receiver, None)
+            self.held.discard(receiver)
+            self.baseline.pop(receiver, None)
             self.settled.pop(receiver, None)
 
     def lost(self, sid: str):
-        # Only an idle, previously confirmed open receiver can recover
-        # from the gateway's ambiguous zero using polls alone.
-        if (
-            self.last.get(sid) == 0
-            and sid not in self.pending
-            and sid not in self.moving
-            and (sid not in self.uncertain or sid in self.open_samples)
-        ):
-            self.open_samples[sid] = 0
-        else:
-            self.open_samples.pop(sid, None)
+        """Remember what a receiver should report if nothing has changed."""
+        if sid in self.baseline:
+            self.baseline[sid] = (self.baseline[sid][0], 0)
+        elif sid not in self.uncertain:
+            if sid in self.moving:
+                # Only a rising shutter can be expected to end fully open.
+                if self.heading.get(sid) == 1:
+                    self.baseline[sid] = (0, 0)
+            elif sid not in self.pending and sid in self.last:
+                self.baseline[sid] = (self.last[sid], 0)
         self.settled.pop(sid, None)
+        self.held.discard(sid)
         self.uncertain.add(sid)
         self.moving.discard(sid)
+
+    def reset(self, sid: str):
+        """The gateway announced its default instead of a measured position."""
+        self.resets.add(sid)
+
+    def _unexpected_zero(self, sid):
+        return (
+            self.last.get(sid, 0) != 0 or sid in self.moving or sid in self.pending
+        ) and sid not in self.held
 
     def retried(self, states: SelveStates):
         """Distrust an unconfirmed zero if the previous request had failed."""
@@ -107,10 +130,12 @@ class Feedback:
             if (
                 is_motor(device)
                 and device["state"].get("position") == 0
-                and (
-                    self.last.get(sid, 0) != 0
-                    or sid in self.moving
-                    or sid in self.pending
+                and self._unexpected_zero(sid)
+                # An announced default is handled when it is observed.
+                and not (
+                    sid in self.resets
+                    and sid not in self.moving
+                    and sid not in self.pending
                 )
             ):
                 self.lost(sid)
@@ -122,65 +147,91 @@ class Feedback:
             if is_motor(device):
                 self.observe(sid, device["state"], conflict=sid in conflicts)
 
+    def _accept(self, sid, value, fresh=False):
+        # A cached value does not prove that a command has been carried out.
+        if fresh or sid in self.moving or value != self.last.get(sid):
+            self.pending.discard(sid)
+        self.baseline.pop(sid, None)
+        self.settled.pop(sid, None)
+        self.heading.pop(sid, None)
+        self.last[sid] = value
+        self.uncertain.discard(sid)
+        self.moving.discard(sid)
+
+    def _fits(self, sid, state) -> bool:
+        """Count a zero that agrees with the state before the loss."""
+        if any(state.get(key) not in (None, 100) for key in ("current", "target")):
+            self.baseline.pop(sid, None)
+        if sid not in self.baseline:
+            return False
+        expected, count = self.baseline[sid]
+        if expected != 0 and sid not in self.resets:
+            return False
+        self.baseline[sid] = (expected, count + 1)
+        return count + 1 >= 2
+
     def observe(
-        self, sid, state, *, fresh_position=False, conflict=False, partial=False
+        self, sid, state, *, fresh=False, conflict=False, partial=False, reported=True
     ):
+        """Judge a report. Only a fresh one carries a newly measured position."""
         state.pop("uncertain", None)
         issue = position_issue(state)
         if issue == "moving":
-            self.open_samples.pop(sid, None)
+            self.baseline.pop(sid, None)
             self.settled.pop(sid, None)
+            self.held.discard(sid)
+            self.resets.discard(sid)
+            self.uncertain.discard(sid)
             self.moving.add(sid)
+            self.heading[sid] = state["run_state"]
             return
         if issue:
             self.lost(sid)
             return
-        # On this gateway a fully open motor reports position 0 with
-        # current and target 100. Even a partial update can contradict it.
-        if sid in self.open_samples and any(
-            key in state and state[key] != 100 for key in ("current", "target")
-        ):
-            self.open_samples.pop(sid)
         # A stop, timeout clear or flags-only packet contains no new
         # evidence for the position cached before movement or an outage.
-        if (
-            partial
-            and not fresh_position
-            and (sid in self.moving or sid in self.uncertain)
-        ):
+        if partial and not reported and (sid in self.moving or sid in self.uncertain):
+            if any(state.get(key) not in (None, 100) for key in ("current", "target")):
+                self.baseline.pop(sid, None)
             state["uncertain"] = "awaiting_confirmation"
             return
         value = state["position"]
         if conflict:
             self.lost(sid)
-            self.open_samples.pop(sid, None)
+            self.baseline.pop(sid, None)
             state["uncertain"] = "conflicting_reports"
             return
-        if (
-            sid in self.uncertain
-            and not fresh_position
-            and sid not in self.moving
-            and (value != self.last.get(sid) or value == 0)
-        ):
-            # Zero is ambiguous after an outage. Two consecutive full polls
-            # may only restore an unchanged open baseline. Any other value
-            # is accepted once two consecutive polls agree on it.
-            if value != 0:
-                self.open_samples.pop(sid, None)
+        if fresh or value != 0:
+            if not fresh and sid in self.uncertain and value != self.last.get(sid):
+                # A changed position counts once two reports agree on it.
+                self.baseline.pop(sid, None)
                 confirmed = self.settled.get(sid) == value
                 self.settled[sid] = value
+                if not confirmed:
+                    state["uncertain"] = "awaiting_confirmation"
+                    return
+            self.held.discard(sid)
+            self.resets.discard(sid)
+            self._accept(sid, value, fresh)
+            return
+        self.settled.pop(sid, None)
+        if sid not in self.uncertain and self._unexpected_zero(sid):
+            if sid in self.moving:
+                doubtful = self.heading.get(sid) != 1
             else:
-                self.settled.pop(sid, None)
-                if sid in self.open_samples:
-                    self.open_samples[sid] += 1
-                confirmed = self.open_samples.get(sid, 0) >= 2
-            if not confirmed:
+                doubtful = sid in self.resets
+            if doubtful and (sid in self.moving or sid in self.pending):
+                self.lost(sid)
+            elif doubtful:
+                self.held.add(sid)
+        if sid in self.uncertain:
+            if not self._fits(sid, state):
                 state["uncertain"] = "awaiting_confirmation"
                 return
-        if fresh_position or sid in self.moving or value != self.last.get(sid):
-            self.pending.discard(sid)
-        self.open_samples.pop(sid, None)
-        self.settled.pop(sid, None)
-        self.last[sid] = value
-        self.uncertain.discard(sid)
-        self.moving.discard(sid)
+            if expected := self.baseline[sid][0]:
+                self._accept(sid, expected)
+                self.held.add(sid)
+        if sid in self.held:
+            state["position"] = self.last[sid]
+            return
+        self._accept(sid, 0)

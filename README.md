@@ -51,21 +51,28 @@ A group has no position slider. Switch groups and Iveo groups are excluded.
 
 ### Feedback limits
 
-In a field test, the gateway reported positions that differed from the
-observed shutter positions after a connection loss. Check the physical shutters
-before relying on the reported state or repeating a command.
+The gateway sometimes restarts while several motors are moving, for example
+after a group command. It then reports every receiver as fully open until it
+hears from the motor again, and in field tests some of these wrong values
+stayed until the next movement. Check the physical shutters before relying on
+the reported state or repeating a command.
 
-A moving Commeo motor shows opening or closing without a position. Missing
-feedback, timeouts and conflicting reports can make the position unknown. Inspect the `position_issue` attribute for the
-reason. If a motor was already fully open and idle before a connection loss,
-two consecutive valid polls confirming that position restore the open state.
-With default polling, the second poll is normally 30 seconds after the first
-successful one. Partial updates do not count. A pending movement command,
-an interrupted movement or conflicting readings block this shortcut.
-Any position other than fully open is accepted after two consecutive polls
-report the same value. A shutter that was not open before the connection loss
-and is reported as fully open needs a new position event or observed motion.
-With polling disabled, recovery depends on incoming events.
+The integration therefore compares a reported "fully open" with what it knew
+before the interruption:
+
+- A shutter that was open and idle, or was last seen opening, is shown as open
+  after two matching reports.
+- A shutter that was confirmed at another position and idle keeps that
+  position if the gateway announced its restart. A movement that takes place
+  while the gateway is down can be missed.
+- A shutter that was last seen closing stays unknown until it reports a
+  measured position or moves again.
+
+Any other position is accepted after two matching reports. A moving Commeo
+motor shows opening or closing without a position. Missing feedback, timeouts
+and conflicting reports can make the position unknown. The `position_issue`
+attribute names the reason. With polling disabled, recovery depends on
+incoming events.
 
 The history of previous samples is held in memory. A cold start cannot distinguish
 a plausible but stale gateway snapshot from the real position. Reload after
