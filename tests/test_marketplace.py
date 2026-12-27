@@ -506,3 +506,42 @@ async def test_rejected_command_starts_reauth(
     await hass.async_block_till_done()
     assert [f["context"]["source"] for f in hass.config_entries.flow.async_progress()]
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_push_messages_outweigh_failed_poll(
+    hass, enable_custom_integrations, gateway
+):
+    _, poll, _ = gateway
+    poll.return_value = [A, B, GROUP]
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    poll.side_effect = SelveError("Unavailable")
+    with patch("custom_components.selve_home_server_2.monotonic") as clock:
+        clock.return_value = 1000
+        coord.receive(b'STA:{"sid":"02","state":{"position":20,"target":null}}')
+        clock.return_value = 1030
+        await coord.async_refresh()
+        assert hass.states.get("cover.a").state == "closed"
+        assert hass.states.get("cover.b").attributes["current_position"] == 80
+        clock.return_value = 1060
+        await coord.async_refresh()
+        assert hass.states.get("cover.a").state == "unavailable"
+    poll.side_effect = None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_new_zero_is_doubtful_after_bridged_failure(
+    hass, enable_custom_integrations, gateway
+):
+    _, poll, _ = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    coord.receive(b'STA:{"sid":"01","state":{"flags":"0000"}}')
+    poll.side_effect = SelveError("Unavailable")
+    await coord.async_refresh()
+    assert hass.states.get("cover.a").state == "closed"
+    poll.side_effect = None
+    poll.return_value = [{**A, "state": {**STATE, "position": 0}}, GROUP]
+    await coord.async_refresh()
+    assert hass.states.get("cover.a").state == "unknown"
+    assert await hass.config_entries.async_unload(entry.entry_id)

@@ -27,6 +27,7 @@ from .const import (
     MULTICAST_GROUP,
     MULTICAST_PORT,
     PLATFORMS,
+    PUSH_GRACE,
     RETRY_DELAY,
 )
 from .feedback import Feedback, is_motor
@@ -60,6 +61,8 @@ def parse_update(packet: bytes, states: SelveStates):
             k: v
             for k, v in patch.items()
             if k in ("flags", "position", "run_state", "current", "target", "timeout")
+            # The gateway sends null while it does not know the target.
+            and not (v is None and k in ("current", "target"))
         }
         if not values:
             return None
@@ -129,6 +132,8 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
         self.feedback = Feedback()
         self.recent = {}
         self.listening = False
+        self.last_push = None
+        self.poll_failed = False
 
     def receiver_id(self, sid: str) -> str:
         return f"{self.gateway}_{sid}"
@@ -160,10 +165,9 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
         except InvalidAuth:
             raise
         except SelveError:
+            self.poll_failed = True
             await asyncio.sleep(RETRY_DELAY)
-        states = await self.hass.async_add_executor_job(self.api.get_states)
-        self.feedback.retried(states)
-        return states
+        return await self.hass.async_add_executor_job(self.api.get_states)
 
     async def _async_update_data(self):
         try:
@@ -172,10 +176,21 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
             self._connection_lost()
             raise ConfigEntryAuthFailed("Access denied") from None
         except SelveError as err:
+            # After a restart the gateway rejects requests for some minutes,
+            # but already reports its receivers by push.
+            if (
+                self.data
+                and self.last_push is not None
+                and monotonic() - self.last_push < PUSH_GRACE
+            ):
+                return self.data
             self._connection_lost()
             if await recover(self.hass, self.entry):
                 self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
             raise UpdateFailed(str(err)) from None
+        if self.poll_failed:
+            self.poll_failed = False
+            self.feedback.retried(states)
         conflicts = set()
         now = monotonic()
         for (sid, key), (ts, value) in list(self.recent.items()):
@@ -198,6 +213,8 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
             self.feedback.lost(sid)
 
     def receive(self, packet):
+        if packet.startswith((b"STA:", b"EVT:")):
+            self.last_push = monotonic()
         if not (update := parse_update(packet, self.data)):
             return
         sid, values = update

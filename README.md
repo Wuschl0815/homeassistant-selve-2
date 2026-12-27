@@ -71,7 +71,8 @@ The history of previous samples is held in memory. A cold start cannot distingui
 a plausible but stale gateway snapshot from the real position. Reload after
 changing receiver or group configuration. No motor command is ever repeated.
 A failed status request is repeated once after three seconds before the
-entities become unavailable.
+entities become unavailable. They stay available while the gateway still
+sends push messages.
 
 ## Installation
 

@@ -9,6 +9,7 @@ CONF_DISABLE_POLLING = "disable_polling"
 PLATFORMS: list[str] = ["cover", "binary_sensor", "switch"]
 
 DEFAULT_UPDATE_INTERVAL = 30  # seconds
+PUSH_GRACE = 45  # seconds a recent push message outweighs a failed poll
 RETRY_DELAY = 3  # seconds before a failed poll is repeated once
 
 MULTICAST_GROUP = "239.255.255.250"

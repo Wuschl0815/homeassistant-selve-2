@@ -102,12 +102,16 @@ class Feedback:
         self.moving.discard(sid)
 
     def retried(self, states: SelveStates):
-        """Distrust a new zero if the previous request had failed."""
+        """Distrust an unconfirmed zero if the previous request had failed."""
         for sid, device in states.items():
             if (
                 is_motor(device)
                 and device["state"].get("position") == 0
-                and self.last.get(sid, 0) != 0
+                and (
+                    self.last.get(sid, 0) != 0
+                    or sid in self.moving
+                    or sid in self.pending
+                )
             ):
                 self.lost(sid)
 
