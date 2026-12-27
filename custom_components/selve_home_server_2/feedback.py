@@ -62,7 +62,7 @@ def position(state):
 class Feedback:
     """Per-gateway evidence. Never turn a requested position into feedback.
 
-    After losing its receiver states the gateway reports every receiver as fully open (zero)
+    After a restart the gateway reports every receiver as fully open (zero)
     until it hears from the motor again, and may keep that value for good.
     A zero is therefore checked against what was known before.
     """

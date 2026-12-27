@@ -45,7 +45,7 @@ from .server import (
 
 _LOGGER = logging.getLogger(__name__)
 
-# After losing its receiver states the gateway reports this for all of them.
+# After a restart the gateway reports this for every receiver.
 ALL_FIELDS = {
     "overload",
     "obstacle",
@@ -181,7 +181,7 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
             self._connection_lost()
             raise ConfigEntryAuthFailed("Access denied") from None
         except SelveError as err:
-            # After losing its states the gateway may reject requests for minutes,
+            # After a restart the gateway rejects requests for some minutes,
             # but already reports its receivers by push.
             if (
                 self.data
