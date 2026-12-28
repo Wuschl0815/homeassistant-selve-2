@@ -347,7 +347,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SelveConfigEntry) -> boo
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, coordinator.receiver_id(sid))},
             manufacturer="Selve",
-            name=device.get("name") or f"Device {sid}",
+            # Same fallback as the entities, so that it is not shown twice.
+            name=device.get("name")
+            or f"{'Group' if device['type'] == 'SGROUP' else 'Receiver'} {sid}",
             model=model,
             via_device_id=server.id,
         )

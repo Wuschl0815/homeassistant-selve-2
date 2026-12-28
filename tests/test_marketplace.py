@@ -692,3 +692,13 @@ async def test_end_position_is_not_reused(
     coord.receive(push("02", 0, 0, '["target","running_state"]'))
     assert hass.states.get("cover.b").state == "unknown"
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_fallback_name_is_not_repeated(hass, enable_custom_integrations, gateway):
+    _, poll, _ = gateway
+    poll.return_value = [{**A, "name": ""}, {**GROUP, "name": ""}]
+    entry = mock_entry(hass)
+    await start(hass, entry)
+    names = {s.attributes["friendly_name"] for s in hass.states.async_all("cover")}
+    assert names == {"Receiver 01", "Group 09"}
+    assert await hass.config_entries.async_unload(entry.entry_id)
