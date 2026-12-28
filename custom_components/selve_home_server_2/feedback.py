@@ -62,7 +62,7 @@ def position(state):
 class Feedback:
     """Per-gateway evidence. Never turn a requested position into feedback.
 
-    After a restart the gateway reports every receiver as fully open (zero)
+    After losing its states the gateway reports every receiver as fully open (zero)
     until it hears from the motor again, and may keep that value for good.
     A zero is therefore checked against what was known before.
     """
@@ -78,6 +78,8 @@ class Feedback:
         self.held: set[str] = set()
         # Last observed movement, 1 for up and 2 for down.
         self.heading: dict[str, int] = {}
+        # End position measured by the latest report of the current movement.
+        self.arrived: dict[str, int] = {}
         # Expected position after a loss and the reports that fit so far.
         self.baseline: dict[str, tuple[int, int]] = {}
         # Last nonzero position reported while uncertain.
@@ -96,6 +98,7 @@ class Feedback:
             receiver = motor["sid"]
             self.pending.add(receiver)
             self.held.discard(receiver)
+            self.arrived.pop(receiver, None)
             self.baseline.pop(receiver, None)
             self.settled.pop(receiver, None)
 
@@ -111,6 +114,7 @@ class Feedback:
             elif sid not in self.pending and sid in self.last:
                 self.baseline[sid] = (self.last[sid], 0)
         self.settled.pop(sid, None)
+        self.arrived.pop(sid, None)
         self.held.discard(sid)
         self.uncertain.add(sid)
         self.moving.discard(sid)
@@ -118,6 +122,7 @@ class Feedback:
     def reset(self, sid: str):
         """The gateway announced its default instead of a measured position."""
         self.resets.add(sid)
+        self.arrived.pop(sid, None)
 
     def _unexpected_zero(self, sid):
         return (
@@ -153,6 +158,7 @@ class Feedback:
             self.pending.discard(sid)
         self.baseline.pop(sid, None)
         self.settled.pop(sid, None)
+        self.arrived.pop(sid, None)
         self.heading.pop(sid, None)
         self.last[sid] = value
         self.uncertain.discard(sid)
@@ -184,9 +190,23 @@ class Feedback:
             self.uncertain.discard(sid)
             self.moving.add(sid)
             self.heading[sid] = state["run_state"]
+            value = state.get("position")
+            if fresh and value in (0, 100):
+                self.arrived[sid] = value
+            elif self.arrived.get(sid) != value:
+                self.arrived.pop(sid, None)
             return
         if issue:
             self.lost(sid)
+            return
+        # Some motors briefly turn back at the end stop. The stop report then
+        # omits the position because it was already measured before.
+        if (
+            not conflict
+            and sid in self.moving
+            and self.arrived.get(sid) == state["position"]
+        ):
+            self._accept(sid, state["position"], True)
             return
         # A stop, timeout clear or flags-only packet contains no new
         # evidence for the position cached before movement or an outage.

@@ -638,3 +638,55 @@ async def test_command_ends_held_position(hass, enable_custom_integrations, gate
     await coord.async_refresh()
     assert hass.states.get("cover.a").state == "unknown"
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("end", [0, 100])
+async def test_brief_reversal_at_end_stop(
+    hass, enable_custom_integrations, gateway, end
+):
+    """Recorded: the last position arrives with the opposite direction."""
+    _, poll, send = gateway
+    start_state = {**B["state"], "position": 100 - end}
+    poll.return_value = [{**B, "state": start_state}, GROUP]
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    there, back = (1, 2) if end == 0 else (2, 1)
+    coord.receive(push("02", 50, there))
+    coord.receive(push("02", end, back, '["position","current","running_state"]'))
+    coord.receive(push("02", end, 0, '["target","running_state"]'))
+    expected = "open" if end == 0 else "closed"
+    assert hass.states.get("cover.b").state == expected
+    poll.return_value = [{**B, "state": {**B["state"], "position": end}}, GROUP]
+    for _ in range(2):
+        await coord.async_refresh()
+        assert hass.states.get("cover.b").state == expected
+    send.assert_not_called()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("cause", ["started", "left", "reset", "command", "outage"])
+async def test_end_position_is_not_reused(
+    hass, enable_custom_integrations, gateway, cause
+):
+    """Only an end position measured last in this movement confirms a stop."""
+    _, poll, _ = gateway
+    poll.return_value = [{**B, "state": {**B["state"], "position": 100}}, GROUP]
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    if cause == "started":
+        coord.receive(push("02", 0, 2, '["running_state"]'))
+    else:
+        coord.receive(push("02", 0, 2))
+    if cause == "left":
+        coord.receive(push("02", 5, 2))
+        coord.receive(push("02", 0, 2, '["running_state"]'))
+    if cause == "reset":
+        coord.feedback.reset("02")
+    if cause == "command":
+        coord.feedback.command_started(coord.data, "02")
+    if cause == "outage":
+        coord.last_push = None  # push messages stopped as well
+        await interrupt_gateway(coord, poll)
+    coord.receive(push("02", 0, 0, '["target","running_state"]'))
+    assert hass.states.get("cover.b").state == "unknown"
+    assert await hass.config_entries.async_unload(entry.entry_id)

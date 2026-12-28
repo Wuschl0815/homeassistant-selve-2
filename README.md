@@ -51,8 +51,9 @@ A group has no position slider. Switch groups and Iveo groups are excluded.
 
 ### Feedback limits
 
-The gateway sometimes restarts while several motors are moving, for example
-after a group command. It then reports every receiver as fully open until it
+The gateway sometimes loses its receiver states while several motors are
+moving, for example after a group command. In one measured case it had
+restarted. It then reports every receiver as fully open until it
 hears from the motor again, and in field tests some of these wrong values
 stayed until the next movement. Check the physical shutters before relying on
 the reported state or repeating a command.
@@ -63,7 +64,7 @@ before the interruption:
 - A shutter that was open and idle, or was last seen opening, is shown as open
   after two matching reports.
 - A shutter that was confirmed at another position and idle keeps that
-  position if the gateway announced its restart. A movement that takes place
+  position if the gateway announced such a reset. A movement that takes place
   while the gateway is down can be missed.
 - A shutter that was last seen closing stays unknown until it reports a
   measured position or moves again.

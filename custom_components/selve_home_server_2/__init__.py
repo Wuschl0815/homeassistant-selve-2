@@ -45,7 +45,7 @@ from .server import (
 
 _LOGGER = logging.getLogger(__name__)
 
-# After a restart the gateway reports this for every receiver.
+# After losing its states the gateway reports this for every receiver.
 ALL_FIELDS = {
     "overload",
     "obstacle",
