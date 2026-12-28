@@ -16,8 +16,8 @@ def fix_mojibake(name: str) -> str:
 
     Converts mojibake like 'GÃ¤stezimmer' to 'Gästezimmer'.
     """
-    if not name:
-        return name
+    if not name or not name.strip("\ufffd \0"):
+        return ""
     # fix_encoding handles double-encoding; strip preserves user spacing
     return fix_encoding(name).strip()
 
@@ -426,7 +426,9 @@ class SelveHomeServer:
                 raise InvalidAuth("Access denied")
             if response.status != 200:
                 raise SelveError(f"Gateway returned HTTP {response.status}")
-            result = json.loads(response.read())
+            # A damaged receiver name must not hide all other receivers.
+            text = response.read().decode("utf-8", errors="replace")
+            result = json.loads(text, strict=False)
         except (OSError, HTTPException, ValueError, RecursionError):
             raise SelveError("Gateway unavailable or invalid response") from None
         finally:

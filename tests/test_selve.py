@@ -209,6 +209,25 @@ def test_bad_device_does_not_hide_valid_devices(client):
     assert list(SelveHomeServer(**DATA).get_states()) == ["01"]
 
 
+@pytest.mark.parametrize(
+    "raw,name",
+    [
+        (b"\xff\xff\xbf\xff\xff\xbf\xff", ""),  # recorded on a real gateway
+        (b"\x00\xff", ""),
+        (b"Flur \xff", "Flur \ufffd"),
+        ("Gäste".encode(), "Gäste"),
+    ],
+)
+def test_damaged_name_does_not_hide_receivers(client, raw, name):
+    respond(client, {"XC_SUC": [{**DEVICE, "sid": "02", "name": "@"}, DEVICE]})
+    response = client.getresponse.return_value
+    response.read.return_value = response.read.return_value.replace(b"@", raw)
+    states = SelveHomeServer(**DATA).get_states()
+    assert states["01"]["name"] == "Office"
+    assert states["02"]["name"] == name
+    assert states["02"]["state"]["position"] == 20
+
+
 async def test_reauth(hass, enable_custom_integrations, client):
     entry = MockConfigEntry(
         domain="selve_home_server_2", data=DATA, version=1, minor_version=2
