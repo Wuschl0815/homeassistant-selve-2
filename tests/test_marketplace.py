@@ -13,7 +13,7 @@ from custom_components.selve_home_server_2 import (
     async_remove_config_entry_device,
 )
 from custom_components.selve_home_server_2.const import DOMAIN
-from custom_components.selve_home_server_2.feedback import position
+from custom_components.selve_home_server_2.feedback import MAX_BLANKS, position
 from custom_components.selve_home_server_2.identity import gateway_id
 from custom_components.selve_home_server_2.server import (
     InvalidAuth,
@@ -612,7 +612,12 @@ async def test_idle_closed_shutter_survives_gateway_restart(
     if blank_poll:
         poll.return_value = [{**A, "state": BLANK}, GROUP]
         await coord.async_refresh()
-        assert hass.states.get("cover.a").state == "unknown"
+        state = hass.states.get("cover.a")
+        assert state.state == "closed"
+        assert state.attributes["position_issue"] == "refreshing"
+        group = hass.states.get("cover.test")
+        assert group.state == "closed"
+        assert group.attributes["refreshing_count"] == 1
     coord.receive(push("01", 0, changed=ALL_FIELDS))
     poll.side_effect = lambda *_: [{**A, "state": dict(ZERO)}, GROUP]
     for _ in range(3):
@@ -701,4 +706,46 @@ async def test_fallback_name_is_not_repeated(hass, enable_custom_integrations, g
     await start(hass, entry)
     names = {s.attributes["friendly_name"] for s in hass.states.async_all("cover")}
     assert names == {"Receiver 01", "Group 09"}
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_blank_replies_are_bridged_for_a_limited_time(
+    hass, enable_custom_integrations, gateway
+):
+    _, poll, _ = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    poll.side_effect = lambda *_: [{**A, "state": dict(BLANK)}, GROUP]
+    for _ in range(MAX_BLANKS):
+        await coord.async_refresh()
+        assert hass.states.get("cover.a").state == "closed"
+    await coord.async_refresh()
+    assert hass.states.get("cover.a").state == "unknown"
+    assert hass.states.get("cover.test").state == "unknown"
+    coord.receive(push("01", 100))
+    assert hass.states.get("cover.a").state == "closed"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("cause", ["zero", "command", "moving", "outage"])
+async def test_blank_reply_is_not_bridged_without_a_safe_position(
+    hass, enable_custom_integrations, gateway, cause
+):
+    _, poll, _ = gateway
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    if cause == "command":
+        await coord.send_command("01", "moveUp")
+    if cause == "moving":
+        coord.receive(push("01", 60, 1))
+    if cause == "outage":
+        await interrupt_gateway(coord, poll)
+    poll.side_effect = lambda *_: [{**A, "state": dict(BLANK)}, GROUP]
+    await coord.async_refresh()
+    if cause == "zero":
+        # Without an announced default this may be a real movement.
+        assert hass.states.get("cover.a").state == "closed"
+        poll.side_effect = lambda *_: [{**A, "state": dict(ZERO)}, GROUP]
+        await coord.async_refresh()
+    assert hass.states.get("cover.a").state == "unknown"
     assert await hass.config_entries.async_unload(entry.entry_id)

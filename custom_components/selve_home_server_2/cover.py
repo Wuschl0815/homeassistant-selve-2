@@ -161,7 +161,9 @@ class SelveCover(CoverEntity):
             attrs = self._dev["state"]
             attributes["timeout"] = bool(attrs.get("timeout"))
             attributes["flags"] = attrs.get("flags")
-            attributes["position_issue"] = position_issue(attrs)
+            attributes["position_issue"] = position_issue(attrs) or (
+                "refreshing" if attrs.get("refreshing") else None
+            )
         return attributes
 
 
@@ -214,6 +216,9 @@ class SelveGroupCover(CoordinatorEntity, CoverEntity):
             "member_count": len(ids),
             "closed_count": known.count(0),
             "unknown_count": len(ids) - len(known),
+            "refreshing_count": sum(
+                bool(d["state"].get("refreshing")) for d in members
+            ),
         }
 
     @property

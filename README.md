@@ -69,6 +69,11 @@ before the interruption:
 - A shutter that was last seen closing stays unknown until it reports a
   measured position or moves again.
 
+While the gateway collects its states again, it sends no data for some
+receivers. An idle shutter then keeps its confirmed position for up to ten
+polls, about five minutes, and `position_issue` says `refreshing`. A shutter
+that was moving when the data stopped is unknown until it reports again.
+
 Any other position is accepted after two matching reports. A moving Commeo
 motor shows opening or closing without a position. Missing feedback, timeouts
 and conflicting reports can make the position unknown. The `position_issue`

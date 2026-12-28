@@ -6,6 +6,9 @@ from .server import SelveStates
 
 MOTOR_ETYPES = frozenset(range(8))
 
+# Polls without any data a confirmed position survives, about five minutes.
+MAX_BLANKS = 10
+
 
 def is_motor(device):
     return (
@@ -30,6 +33,8 @@ def members_of(states, sid):
 
 def position_issue(state: dict[str, Any]) -> str | None:
     """Reject malformed values before applying the SELVE-to-HA inversion."""
+    if state.get("refreshing"):
+        return None
     flags = state.get("parsed_flags")
     if (
         state.get("timeout") != 0
@@ -46,6 +51,13 @@ def position_issue(state: dict[str, Any]) -> str | None:
     if type(position) is not int or not 0 <= position <= 100:
         return "missing_feedback"
     return state.get("uncertain")
+
+
+def is_blank(state) -> bool:
+    """The gateway answers like this while it collects its states again."""
+    return state.get("timeout") == 0 and all(
+        state.get(key) == "-" for key in ("position", "run_state", "flags")
+    )
 
 
 def direction(state) -> str | None:
@@ -76,6 +88,8 @@ class Feedback:
         self.resets: set[str] = set()
         # Receivers keeping their confirmed position despite a default zero.
         self.held: set[str] = set()
+        # Polls without any data since the last evidence.
+        self.blanks: dict[str, int] = {}
         # Last observed movement, 1 for up and 2 for down.
         self.heading: dict[str, int] = {}
         # End position measured by the latest report of the current movement.
@@ -113,6 +127,7 @@ class Feedback:
                     self.baseline[sid] = (0, 0)
             elif sid not in self.pending and sid in self.last:
                 self.baseline[sid] = (self.last[sid], 0)
+        self.blanks.pop(sid, None)
         self.settled.pop(sid, None)
         self.arrived.pop(sid, None)
         self.held.discard(sid)
@@ -152,10 +167,24 @@ class Feedback:
             if is_motor(device):
                 self.observe(sid, device["state"], conflict=sid in conflicts)
 
+    def _bridge(self, sid, state) -> bool:
+        """Keep the confirmed position of an idle receiver for a short time."""
+        if (
+            not is_blank(state)
+            or sid not in self.last
+            or sid in self.uncertain | self.moving | self.pending
+            or self.blanks.get(sid, 0) >= MAX_BLANKS
+        ):
+            return False
+        self.blanks[sid] = self.blanks.get(sid, 0) + 1
+        state.update(refreshing=True, position=self.last[sid], run_state=0)
+        return True
+
     def _accept(self, sid, value, fresh=False):
         # A cached value does not prove that a command has been carried out.
         if fresh or sid in self.moving or value != self.last.get(sid):
             self.pending.discard(sid)
+        self.blanks.pop(sid, None)
         self.baseline.pop(sid, None)
         self.settled.pop(sid, None)
         self.arrived.pop(sid, None)
@@ -181,6 +210,9 @@ class Feedback:
     ):
         """Judge a report. Only a fresh one carries a newly measured position."""
         state.pop("uncertain", None)
+        state.pop("refreshing", None)
+        if self._bridge(sid, state):
+            return
         issue = position_issue(state)
         if issue == "moving":
             self.baseline.pop(sid, None)
@@ -188,6 +220,7 @@ class Feedback:
             self.held.discard(sid)
             self.resets.discard(sid)
             self.uncertain.discard(sid)
+            self.blanks.pop(sid, None)
             self.moving.add(sid)
             self.heading[sid] = state["run_state"]
             value = state.get("position")
@@ -241,6 +274,9 @@ class Feedback:
             else:
                 doubtful = sid in self.resets
             if doubtful and (sid in self.moving or sid in self.pending):
+                self.lost(sid)
+            elif not doubtful and sid in self.blanks:
+                # Nothing tells a real movement from a forgotten position.
                 self.lost(sid)
             elif doubtful:
                 self.held.add(sid)
