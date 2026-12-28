@@ -687,6 +687,8 @@ async def test_end_position_is_not_reused(
     if cause == "outage":
         coord.last_push = None  # push messages stopped as well
         await interrupt_gateway(coord, poll)
+        poll.return_value = [{**B, "state": dict(ZERO)}, GROUP]
+        await coord.async_refresh()
     coord.receive(push("02", 0, 0, '["target","running_state"]'))
     assert hass.states.get("cover.b").state == "unknown"
     assert await hass.config_entries.async_unload(entry.entry_id)
