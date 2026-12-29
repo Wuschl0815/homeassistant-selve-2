@@ -24,6 +24,7 @@ from .const import (
     CONF_NAME,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
+    MOTION_WINDOW,
     MULTICAST_GROUP,
     MULTICAST_PORT,
     PLATFORMS,
@@ -64,15 +65,17 @@ DEFAULT_STATE = {
 }
 
 
+def is_default(values) -> bool:
+    return all(values.get(k) == v for k, v in DEFAULT_STATE.items())
+
+
 def evidence(changed, values) -> str | None:
     """Tell a measured position from the gateway's default or cached value."""
     if "position" not in values:
         return None
     if not isinstance(changed, list):
         return "fresh"
-    if set(changed) == ALL_FIELDS and all(
-        values.get(k) == v for k, v in DEFAULT_STATE.items()
-    ):
+    if set(changed) == ALL_FIELDS and is_default(values):
         return "reset"
     return "fresh" if "position" in changed else "cached"
 
@@ -138,6 +141,7 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
         self.recent = {}
         self.listening = False
         self.last_push = None
+        self.last_motion = None
         self.poll_failed = False
 
     def receiver_id(self, sid: str) -> str:
@@ -209,6 +213,11 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
                 # Never mask a timeout, missing position or moving motor.
                 if state.get(key) != "-" and value != "-":
                     state[key] = value
+        if any(
+            is_motor(dev) and dev["state"].get("run_state") in (1, 2)
+            for dev in states.values()
+        ):
+            self.last_motion = now
         self.feedback.poll(states, conflicts)
         return states
 
@@ -231,11 +240,27 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
                 self.feedback.uncertain
             ):
                 return
+        # In a group some receivers only report their end position. Without any
+        # movement in the house a zero may be a default for this one receiver.
+        if (
+            self.update_interval
+            and kind == "fresh"
+            and is_motor(dev)
+            and is_default(values)
+            and (
+                self.last_motion is None
+                or monotonic() - self.last_motion > MOTION_WINDOW
+            )
+            and self.feedback.doubt(sid)
+        ):
+            return
         if self.update_interval:
             if values.get("run_state") in (1, 2):
                 self.recent.pop((sid, "position"), None)
             if kind == "fresh":
                 self.recent[sid, "position"] = (monotonic(), values["position"])
+        if values.get("run_state") in (1, 2):
+            self.last_motion = monotonic()
         dev["state"].update(values)
         if is_motor(dev):
             self.feedback.observe(

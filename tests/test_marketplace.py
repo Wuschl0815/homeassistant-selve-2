@@ -749,3 +749,51 @@ async def test_blank_reply_is_not_bridged_without_a_safe_position(
         await coord.async_refresh()
     assert hass.states.get("cover.a").state == "unknown"
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("cause", ["false", "real", "group", "command", "no_polling"])
+async def test_sudden_open_report_needs_confirmation(
+    hass, enable_custom_integrations, gateway, cause
+):
+    """Recorded: a closed shutter was reported open for twenty seconds."""
+    _, poll, _ = gateway
+    poll.side_effect = lambda *_: [
+        {**A, "state": {**ZERO, "position": 100}},
+        {**B, "state": dict(ZERO)},
+        GROUP,
+    ]
+    entry = mock_entry(hass)
+    if cause == "no_polling":
+        hass.config_entries.async_update_entry(entry, options={"disable_polling": True})
+    coord = await start(hass, entry)
+    if cause == "group":
+        coord.receive(push("02", 40, 1))
+    if cause == "command":
+        await coord.send_command("01", "moveUp")
+    changed = '["position","current","target"]'
+    coord.receive(push("01", 0, changed=changed))
+    coord.receive(push("01", 0, changed=changed))
+    state = hass.states.get("cover.a").state
+    if cause in ("group", "command", "no_polling"):
+        assert state == "open"
+    else:
+        assert state == "closed"
+    if cause == "false":
+        await coord.async_refresh()
+        assert hass.states.get("cover.a").state == "closed"
+        coord.receive(push("01", 100, changed=changed))
+        assert hass.states.get("cover.a").state == "closed"
+        assert not coord.feedback.doubted
+    if cause == "real":
+        poll.side_effect = lambda *_: [
+            {**A, "state": dict(ZERO)},
+            {**B, "state": dict(ZERO)},
+            GROUP,
+        ]
+        await coord.async_refresh()
+        state = hass.states.get("cover.a")
+        assert state.state == "closed"
+        assert state.attributes["position_issue"] == "refreshing"
+        await coord.async_refresh()
+        assert hass.states.get("cover.a").state == "open"
+    assert await hass.config_entries.async_unload(entry.entry_id)

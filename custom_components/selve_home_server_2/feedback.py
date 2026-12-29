@@ -90,6 +90,8 @@ class Feedback:
         self.held: set[str] = set()
         # Polls without any data since the last evidence.
         self.blanks: dict[str, int] = {}
+        # Matching polls after a zero that arrived without any movement.
+        self.doubted: dict[str, int] = {}
         # Last observed movement, 1 for up and 2 for down.
         self.heading: dict[str, int] = {}
         # End position measured by the latest report of the current movement.
@@ -112,6 +114,7 @@ class Feedback:
             receiver = motor["sid"]
             self.pending.add(receiver)
             self.held.discard(receiver)
+            self.doubted.pop(receiver, None)
             self.arrived.pop(receiver, None)
             self.baseline.pop(receiver, None)
             self.settled.pop(receiver, None)
@@ -128,6 +131,7 @@ class Feedback:
             elif sid not in self.pending and sid in self.last:
                 self.baseline[sid] = (self.last[sid], 0)
         self.blanks.pop(sid, None)
+        self.doubted.pop(sid, None)
         self.settled.pop(sid, None)
         self.arrived.pop(sid, None)
         self.held.discard(sid)
@@ -137,7 +141,18 @@ class Feedback:
     def reset(self, sid: str):
         """The gateway announced its default instead of a measured position."""
         self.resets.add(sid)
+        self.doubted.pop(sid, None)
         self.arrived.pop(sid, None)
+
+    def doubt(self, sid: str) -> bool:
+        """Let polls confirm a zero if a closed idle shutter cannot have moved."""
+        if (
+            self.last.get(sid, 0) == 0
+            or sid in self.uncertain | self.moving | self.pending | self.held
+        ):
+            return False
+        self.doubted.setdefault(sid, 0)
+        return True
 
     def _unexpected_zero(self, sid):
         return (
@@ -185,6 +200,7 @@ class Feedback:
         if fresh or sid in self.moving or value != self.last.get(sid):
             self.pending.discard(sid)
         self.blanks.pop(sid, None)
+        self.doubted.pop(sid, None)
         self.baseline.pop(sid, None)
         self.settled.pop(sid, None)
         self.arrived.pop(sid, None)
@@ -221,6 +237,7 @@ class Feedback:
             self.resets.discard(sid)
             self.uncertain.discard(sid)
             self.blanks.pop(sid, None)
+            self.doubted.pop(sid, None)
             self.moving.add(sid)
             self.heading[sid] = state["run_state"]
             value = state.get("position")
@@ -280,6 +297,10 @@ class Feedback:
                 self.lost(sid)
             elif doubtful:
                 self.held.add(sid)
+            elif self.doubted.get(sid) == 0:
+                self.doubted[sid] = 1
+                state.update(refreshing=True, position=self.last[sid])
+                return
         if sid in self.uncertain:
             if not self._fits(sid, state):
                 state["uncertain"] = "awaiting_confirmation"
