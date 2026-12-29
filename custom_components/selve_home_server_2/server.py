@@ -330,6 +330,19 @@ def parseCommeoRawFlags(
     return parsed_flags
 
 
+def is_damaged(name) -> bool:
+    """The gateway sometimes sends random bytes instead of a stored name."""
+    return not isinstance(name, str) or "\ufffd" in name or "\0" in name
+
+
+def group_name(raw) -> str:
+    """Decode a group name. A damaged one must not hide the group."""
+    try:
+        return base64.b64decode(raw).decode("utf-8", errors="replace").strip()
+    except (ValueError, TypeError):
+        return "\ufffd"
+
+
 def parseCommeoRawState(raw_state: SelveRawCommeoState) -> SelveCommeoState:
     if not isinstance(raw_state.get("deviceType"), str):
         raise TypeError("Missing device type")
@@ -485,12 +498,12 @@ class SelveHomeServer:
                     states[sid] = state
                 else:
                     state = state.copy()
-                    state["name"] = (
-                        base64.b64decode(state["name"])
-                        .decode("utf-8", errors="replace")
-                        .strip()
-                    )
+                    state["name"] = group_name(state["name"])
                     states[sid] = state
+                if is_damaged(state.get("name", "")):
+                    states[sid]["damaged"] = True
+                    if kind != "CM":
+                        states[sid]["name"] = fix_mojibake(states[sid]["name"])
             except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
                 _LOGGER.warning("Skipping malformed Selve device")
         if (

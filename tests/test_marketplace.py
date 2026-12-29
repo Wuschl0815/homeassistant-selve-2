@@ -797,3 +797,37 @@ async def test_sudden_open_report_needs_confirmation(
         await coord.async_refresh()
         assert hass.states.get("cover.a").state == "open"
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_damaged_name_keeps_known_name_and_type(
+    hass, enable_custom_integrations, gateway
+):
+    """Recorded: names were damaged for hours, each time for another receiver."""
+    _, poll, _ = gateway
+    damaged = {**A, "name": "\ufffd\ufffd", "eType": "0"}
+    group = {**GROUP, "name": "\ufffd"}
+
+    def parsed(*devices):
+        with patch.object(SelveHomeServer, "request_cmd", return_value=[*devices]):
+            return SelveHomeServer("test.invalid", "x").get_states()
+
+    states = parsed(A, GROUP)
+    assert "damaged" not in states["01"]
+    broken = parsed(damaged, group)
+    assert broken["01"]["name"] == broken["09"]["name"] == ""
+
+    entry = mock_entry(hass)
+    coord = await start(hass, entry)
+    poll.return_value = [damaged, group]
+    await coord.async_refresh()
+    assert coord.data["01"]["name"] == "A"
+    assert coord.data["01"]["eType"] == 5
+    assert coord.data["09"]["name"] == "Test"
+    # The names also survive a restart of Home Assistant.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get("cover.a")
+    assert state.attributes["friendly_name"] == "A"
+    assert state.attributes["device_class"] == "shutter"
+    assert hass.states.get("cover.test").attributes["friendly_name"] == "Test"
+    assert await hass.config_entries.async_unload(entry.entry_id)

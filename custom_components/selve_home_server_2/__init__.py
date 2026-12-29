@@ -31,7 +31,7 @@ from .const import (
     PUSH_GRACE,
     RETRY_DELAY,
 )
-from .feedback import Feedback, is_motor
+from .feedback import MOTOR_ETYPES, Feedback, is_motor
 from .identity import gateway_id, legacy_enabled
 from .recovery import LAN_MAC, pin_if_direct, recover, verify
 from .server import (
@@ -63,6 +63,14 @@ DEFAULT_STATE = {
     "target": 100,
     "timeout": 0,
 }
+
+
+def e_type_for_model(model) -> int | None:
+    """Reverse the device model written during setup."""
+    for e_type in MOTOR_ETYPES:
+        if model == f"Commeo {label_for_e_type(e_type)}":
+            return e_type
+    return None
 
 
 def is_default(values) -> bool:
@@ -142,10 +150,31 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
         self.listening = False
         self.last_push = None
         self.last_motion = None
+        # Last undamaged name and type of each receiver.
+        self.labels: dict[str, tuple[str, int | None]] = {}
         self.poll_failed = False
 
     def receiver_id(self, sid: str) -> str:
         return f"{self.gateway}_{sid}"
+
+    def repair_labels(self, states):
+        """Replace a damaged name and type by the last known ones."""
+        for sid, device in states.items():
+            if not device.pop("damaged", False):
+                if device.get("name"):
+                    self.labels[sid] = device["name"], device.get("eType")
+                continue
+            if sid not in self.labels:
+                known = dr.async_get(self.hass).async_get_device(
+                    identifiers={(DOMAIN, self.receiver_id(sid))}
+                )
+                if known is None or not known.name:
+                    continue
+                self.labels[sid] = known.name, e_type_for_model(known.model)
+            name, e_type = self.labels[sid]
+            device["name"] = name
+            if e_type is not None and device.get("deviceType") == "00":
+                device["eType"] = e_type
 
     async def send_command(self, sid, command, *args):
         """Refuse duplicate control if the old network integration is re-enabled."""
@@ -197,6 +226,7 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
             if await recover(self.hass, self.entry):
                 self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
             raise UpdateFailed(str(err)) from None
+        self.repair_labels(states)
         if self.poll_failed:
             self.poll_failed = False
             self.feedback.retried(states)
