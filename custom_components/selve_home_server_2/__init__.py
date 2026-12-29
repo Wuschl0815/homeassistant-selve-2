@@ -165,8 +165,16 @@ class SelveCoordinator(DataUpdateCoordinator[SelveStates]):
                     self.labels[sid] = device["name"], device.get("eType")
                 continue
             if sid not in self.labels:
-                known = dr.async_get(self.hass).async_get_device(
-                    identifiers={(DOMAIN, self.receiver_id(sid))}
+                identifier = (DOMAIN, self.receiver_id(sid))
+                known = next(
+                    (
+                        item
+                        for item in dr.async_entries_for_config_entry(
+                            dr.async_get(self.hass), self.entry.entry_id
+                        )
+                        if identifier in item.identifiers
+                    ),
+                    None,
                 )
                 if known is None or not known.name:
                     continue
