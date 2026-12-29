@@ -13,6 +13,8 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import CONF_DISABLE_POLLING, CONF_NAME, DOMAIN
+from .identity import gateway_id, legacy_enabled
+from .recovery import LAN_MAC, normalize, recover, verify
 from .server import InvalidAuth, SelveError, SelveHomeServer
 
 PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
@@ -22,19 +24,31 @@ class SelveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
     MINOR_VERSION = 2
 
+    async def async_step_dhcp(self, discovery_info):
+        mac = normalize(discovery_info.macaddress)
+        for entry in self._async_current_entries():
+            if mac and entry.data.get(LAN_MAC) == mac and not entry.disabled_by:
+                if await recover(self.hass, entry, discovery_info.ip):
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                break
+        return self.async_abort(reason="already_configured")
+
     async def async_step_user(self, user_input=None):
+        if legacy_enabled(self.hass):
+            return self.async_abort(reason="legacy_enabled")
         errors = {}
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
             try:
                 api = SelveHomeServer(host, user_input[CONF_PASSWORD])
                 self.info = await self.hass.async_add_executor_job(api.get_server_info)
+                uid = gateway_id(self.info)
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
             except SelveError:
                 errors["base"] = "cannot_connect"
             else:
-                await self.async_set_unique_id(f"server_{host}")
+                await self.async_set_unique_id(uid)
                 self._abort_if_unique_id_configured()
                 self.connection = {**user_input, CONF_HOST: host}
                 return await self.async_step_name()
@@ -85,7 +99,10 @@ class SelveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             try:
                 api = SelveHomeServer(entry.data[CONF_HOST], user_input[CONF_PASSWORD])
-                await self.hass.async_add_executor_job(api.get_server_info)
+                api.expected_mac = entry.data.get(LAN_MAC)
+                info = await self.hass.async_add_executor_job(verify, api)
+                if entry.unique_id and gateway_id(info) != entry.unique_id:
+                    return self.async_abort(reason="wrong_gateway")
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
             except SelveError:
@@ -98,6 +115,41 @@ class SelveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="reauth_confirm",
             errors=errors,
             data_schema=vol.Schema({vol.Required(CONF_PASSWORD): PASSWORD}),
+        )
+
+    async def async_step_reconfigure(self, user_input=None):
+        entry = self._get_reconfigure_entry()
+        errors = {}
+        if user_input is not None:
+            try:
+                api = SelveHomeServer(
+                    user_input[CONF_HOST].strip(), user_input[CONF_PASSWORD]
+                )
+                info = await self.hass.async_add_executor_job(api.get_server_info)
+                if gateway_id(info) != entry.unique_id:
+                    return self.async_abort(reason="wrong_gateway")
+            except InvalidAuth:
+                errors["base"] = "invalid_auth"
+            except SelveError:
+                errors["base"] = "cannot_connect"
+            else:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={
+                        **user_input,
+                        LAN_MAC: None,
+                        CONF_HOST: user_input[CONF_HOST].strip(),
+                    },
+                )
+        return self.async_show_form(
+            step_id="reconfigure",
+            errors=errors,
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_HOST, default=entry.data[CONF_HOST]): str,
+                    vol.Required(CONF_PASSWORD): PASSWORD,
+                }
+            ),
         )
 
     @staticmethod

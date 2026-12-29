@@ -1,0 +1,25 @@
+{
+  "domain": "selve_home_server_2",
+  "name": "SELVE Home Server 2",
+  "categories": [
+    "blinds_curtains"
+  ],
+  "codeowners": [
+    "@Wuschl0815"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "dhcp": [
+    {
+      "registered_devices": true
+    }
+  ],
+  "documentation": "https://github.com/Wuschl0815/homeassistant-selve-2",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Wuschl0815/homeassistant-selve-2/issues",
+  "requirements": [
+    "ftfy==6.2.3"
+  ],
+  "version": "2.0.0"
+}

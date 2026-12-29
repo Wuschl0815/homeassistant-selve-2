@@ -16,8 +16,8 @@ def fix_mojibake(name: str) -> str:
 
     Converts mojibake like 'GÃ¤stezimmer' to 'Gästezimmer'.
     """
-    if not name:
-        return name
+    if not name or not name.strip("\ufffd \0"):
+        return ""
     # fix_encoding handles double-encoding; strip preserves user spacing
     return fix_encoding(name).strip()
 
@@ -330,6 +330,19 @@ def parseCommeoRawFlags(
     return parsed_flags
 
 
+def is_damaged(name) -> bool:
+    """The gateway sometimes sends random bytes instead of a stored name."""
+    return not isinstance(name, str) or "\ufffd" in name or "\0" in name
+
+
+def group_name(raw) -> str:
+    """Decode a group name. A damaged one must not hide the group."""
+    try:
+        return base64.b64decode(raw).decode("utf-8", errors="replace").strip()
+    except (ValueError, TypeError):
+        return "\ufffd"
+
+
 def parseCommeoRawState(raw_state: SelveRawCommeoState) -> SelveCommeoState:
     if not isinstance(raw_state.get("deviceType"), str):
         raise TypeError("Missing device type")
@@ -361,6 +374,24 @@ class InvalidAuth(SelveError):
     """The gateway rejected authentication."""
 
 
+def neighbors():
+    """Only complete ARP entries. Ambiguous peers must fail closed."""
+    table = {}
+    try:
+        with open("/proc/net/arp", encoding="ascii") as rows:
+            for line in rows:
+                fields = line.split()
+                if (
+                    len(fields) >= 6
+                    and fields[2].startswith("0x")
+                    and int(fields[2], 16) & 2
+                ):
+                    table.setdefault(fields[0], set()).add(fields[3].lower())
+    except (OSError, ValueError):
+        return {}
+    return table
+
+
 class SelveHomeServer:
     def __init__(self, host: str, password: str):
         try:
@@ -382,6 +413,7 @@ class SelveHomeServer:
         except ValueError:
             raise SelveError("Invalid host") from None
         self._password = password
+        self.expected_mac = None
 
     def request(self, method, path, data=None, *, params=None):
         # No proxy, redirects, automatic retries or request URL logging.
@@ -389,6 +421,11 @@ class SelveHomeServer:
         client = connection(self.hostname, self.port, timeout=10)
         query = urlencode({**(params or {}), "auth": self._password}, safe="!")
         try:
+            if self.expected_mac:
+                client.connect()
+                peer = client.sock.getpeername()[0]
+                if neighbors().get(peer) != {self.expected_mac}:
+                    raise SelveError("Gateway address conflict or missing LAN neighbor")
             client.request(
                 method,
                 f"{path}?{query}",
@@ -402,7 +439,9 @@ class SelveHomeServer:
                 raise InvalidAuth("Access denied")
             if response.status != 200:
                 raise SelveError(f"Gateway returned HTTP {response.status}")
-            result = json.loads(response.read())
+            # A damaged receiver name must not hide all other receivers.
+            text = response.read().decode("utf-8", errors="replace")
+            result = json.loads(text, strict=False)
         except (OSError, HTTPException, ValueError, RecursionError):
             raise SelveError("Gateway unavailable or invalid response") from None
         finally:
@@ -458,12 +497,13 @@ class SelveHomeServer:
                         raise ValueError
                     states[sid] = state
                 else:
-                    state["name"] = (
-                        base64.b64decode(state["name"])
-                        .decode("utf-8", errors="replace")
-                        .strip()
-                    )
+                    state = state.copy()
+                    state["name"] = group_name(state["name"])
                     states[sid] = state
+                if is_damaged(state.get("name", "")):
+                    states[sid]["damaged"] = True
+                    if kind != "CM":
+                        states[sid]["name"] = fix_mojibake(states[sid]["name"])
             except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
                 _LOGGER.warning("Skipping malformed Selve device")
         if (

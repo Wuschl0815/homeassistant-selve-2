@@ -6,9 +6,15 @@ import pytest
 from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.selve import SelveCoordinator, parse_update
-from custom_components.selve.diagnostics import async_get_config_entry_diagnostics
-from custom_components.selve.server import InvalidAuth, SelveError, SelveHomeServer
+from custom_components.selve_home_server_2 import SelveCoordinator, parse_update
+from custom_components.selve_home_server_2.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
+from custom_components.selve_home_server_2.server import (
+    InvalidAuth,
+    SelveError,
+    SelveHomeServer,
+)
 
 INFO = {"name": "Test", "mac": "00:00:00:00:00:01", "mhv": "X", "mfv": "1.0"}
 DEVICE = {
@@ -18,10 +24,10 @@ DEVICE = {
     "name": "Office",
     "adr": "01",
     "eType": "5",
-    "state": {"position": 20, "flags": "0000", "timeout": 0},
+    "state": {"position": 20, "flags": "0000", "timeout": 0, "run_state": 0},
 }
 DATA = {"host": "gateway.invalid", "password": "a!&b?# +ü"}
-API = "custom_components.selve.server."
+API = "custom_components.selve_home_server_2.server."
 
 
 @pytest.fixture
@@ -87,12 +93,16 @@ def test_ignore(packet):
 async def test_flow(hass, enable_custom_integrations, client):
     respond(client, {"XC_ERR": {"code": "000007"}})
     flow = hass.config_entries.flow
-    result = await flow.async_init("selve", context={"source": "user"}, data=DATA)
+    result = await flow.async_init(
+        "selve_home_server_2", context={"source": "user"}, data=DATA
+    )
     assert result["errors"] == {"base": "invalid_auth"}
     respond(client, {"XC_SUC": INFO})
     result = await flow.async_configure(result["flow_id"], DATA)
     assert result["description_placeholders"] == {"model": "X", "firmware": "1.0"}
-    with patch("custom_components.selve.async_setup_entry", return_value=True):
+    with patch(
+        "custom_components.selve_home_server_2.async_setup_entry", return_value=True
+    ):
         result = await flow.async_configure(
             result["flow_id"], {"disable_polling": True}
         )
@@ -103,7 +113,7 @@ async def test_flow(hass, enable_custom_integrations, client):
 @pytest.mark.parametrize("disabled", [True, False])
 async def test_lifecycle(hass, enable_custom_integrations, disabled):
     entry = MockConfigEntry(
-        domain="selve",
+        domain="selve_home_server_2",
         data=DATA,
         options={"disable_polling": disabled},
         version=1,
@@ -125,7 +135,7 @@ async def test_lifecycle(hass, enable_custom_integrations, disabled):
         coord = entry.runtime_data
         assert (coord.update_interval is None) == disabled
         server = dr.async_get(hass).async_get_device_by_identifier(
-            ("selve", "server_" + INFO["mac"]), entry.entry_id
+            ("selve_home_server_2", "server_000000000001"), entry.entry_id
         )
         assert server.sw_version == "2.0"
         assert server.model == "Home Server 2 (X2)"
@@ -136,7 +146,10 @@ async def test_lifecycle(hass, enable_custom_integrations, disabled):
         if not disabled:
             await coord.async_refresh()
             assert coord.data["01"]["state"]["position"] == 30
-            with patch("custom_components.selve.monotonic", return_value=float("inf")):
+            with patch(
+                "custom_components.selve_home_server_2.monotonic",
+                return_value=float("inf"),
+            ):
                 await coord.async_refresh()
             assert coord.data["01"]["state"]["position"] == 20
         diag = await async_get_config_entry_diagnostics(hass, entry)
@@ -169,8 +182,8 @@ async def test_udp_reconnect_and_cleanup():
                 asyncio.CancelledError(),
             ],
         ),
-        patch("custom_components.selve.socket.socket") as sock,
-        patch("custom_components.selve.asyncio.sleep") as sleep,
+        patch("custom_components.selve_home_server_2.socket.socket") as sock,
+        patch("custom_components.selve_home_server_2.asyncio.sleep") as sleep,
         pytest.raises(asyncio.CancelledError),
     ):
         await SelveCoordinator.listen(coordinator)
@@ -196,12 +209,35 @@ def test_bad_device_does_not_hide_valid_devices(client):
     assert list(SelveHomeServer(**DATA).get_states()) == ["01"]
 
 
+@pytest.mark.parametrize(
+    "raw,name",
+    [
+        (b"\xff\xff\xbf\xff\xff\xbf\xff", ""),  # recorded on a real gateway
+        (b"\x00\xff", ""),
+        (b"Flur \xff", "Flur \ufffd"),
+        ("Gäste".encode(), "Gäste"),
+    ],
+)
+def test_damaged_name_does_not_hide_receivers(client, raw, name):
+    respond(client, {"XC_SUC": [{**DEVICE, "sid": "02", "name": "@"}, DEVICE]})
+    response = client.getresponse.return_value
+    response.read.return_value = response.read.return_value.replace(b"@", raw)
+    states = SelveHomeServer(**DATA).get_states()
+    assert states["01"]["name"] == "Office"
+    assert states["02"]["name"] == name
+    assert states["02"]["state"]["position"] == 20
+
+
 async def test_reauth(hass, enable_custom_integrations, client):
-    entry = MockConfigEntry(domain="selve", data=DATA, version=1, minor_version=2)
+    entry = MockConfigEntry(
+        domain="selve_home_server_2", data=DATA, version=1, minor_version=2
+    )
     entry.add_to_hass(hass)
     flow = hass.config_entries.flow
     result = await flow.async_init(
-        "selve", context={"source": "reauth", "entry_id": entry.entry_id}, data=DATA
+        "selve_home_server_2",
+        context={"source": "reauth", "entry_id": entry.entry_id},
+        data=DATA,
     )
     assert result["step_id"] == "reauth_confirm"
     respond(client, {"XC_SUC": INFO})
@@ -236,7 +272,9 @@ async def test_native_groups(hass, enable_custom_integrations):
         dict(group, sid="07", deviceType="01"),
         dict(group, sid="06", sys="IV"),
     ]
-    entry = MockConfigEntry(domain="selve", data=DATA, version=1, minor_version=2)
+    entry = MockConfigEntry(
+        domain="selve_home_server_2", data=DATA, version=1, minor_version=2
+    )
     entry.add_to_hass(hass)
     with (
         patch.object(SelveHomeServer, "get_server_info", return_value=INFO),
@@ -280,3 +318,41 @@ async def test_native_groups(hass, enable_custom_integrations):
         coord.async_update_listeners()
         assert state().state == "unavailable"
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_udp_follows_changed_host_name():
+    import asyncio
+    from unittest.mock import Mock
+
+    coordinator = Mock(api=SelveHomeServer(**DATA))
+    loop = asyncio.get_running_loop()
+    packet = b'STA:{"sid":"01"}'
+    with (
+        patch.object(
+            loop,
+            "getaddrinfo",
+            side_effect=[
+                [(0, 0, 0, 0, ("192.0.2.1", 0))],
+                [(0, 0, 0, 0, ("192.0.2.2", 0))],
+            ],
+        ) as lookup,
+        patch.object(
+            loop,
+            "sock_recvfrom",
+            side_effect=[
+                (packet, ("192.0.2.2", 1)),
+                (packet, ("192.0.2.2", 1)),
+                (packet, ("192.0.2.3", 1)),
+                asyncio.CancelledError(),
+            ],
+        ),
+        patch("custom_components.selve_home_server_2.socket.socket"),
+        patch(
+            "custom_components.selve_home_server_2.monotonic",
+            side_effect=[0, 10, 61, 61, 70],
+        ),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await SelveCoordinator.listen(coordinator)
+    assert lookup.call_count == 2
+    coordinator.receive.assert_called_once_with(packet)
