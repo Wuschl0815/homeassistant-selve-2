@@ -9,4 +9,4 @@
 1. Merge to `main` with the new version in `manifest.json`. The validation workflow has to pass there (`hacs/action` without ignored checks, and `hassfest`).
 2. Publish a full GitHub release whose tag matches the manifest version.
 
-The [catalog guide](https://contributors.home-assistant.io/marketplace/guides/catalog/) describes the one-time submission to `hacs/default`. It needs links to the release and both successful validation runs.
+The repository has been in the default catalog since 30 December 2026 ([submission](https://github.com/hacs/default/pull/17570), [catalog guide](https://contributors.home-assistant.io/marketplace/guides/catalog/)).

@@ -94,9 +94,8 @@ sends push messages.
 
 Home Assistant 2026.10.4 or newer is required.
 
-With Home Assistant 2026.11 or newer, add this repository to the Marketplace.
-It is not part of the default catalog, so the Marketplace needs a connected
-GitHub account:
+With Home Assistant 2026.11 or newer, open the Marketplace, search for
+**SELVE Home Server 2** and install it. This link opens the page directly:
 
 [![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Wuschl0815&repository=homeassistant-selve-2&category=integration)
 
